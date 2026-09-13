@@ -1,0 +1,52 @@
+version: "3.9"
+
+# RailCast AI — full stack: PostgreSQL + FastAPI backend + Next.js frontend.
+# Usage:  docker compose up --build
+# The backend also runs standalone with SQLite (see README) if you don't use Docker.
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: railcast
+      POSTGRES_PASSWORD: railcast
+      POSTGRES_DB: railcast
+    ports:
+      - "5433:5432"
+    volumes:
+      - railcast_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U railcast"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg2://railcast:railcast@db:5432/railcast
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  railcast_pgdata:
