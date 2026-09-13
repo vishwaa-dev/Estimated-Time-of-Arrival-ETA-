@@ -1,0 +1,238 @@
+"""Continuous re-forecast pipeline (the mandated workflow):
+
+    fetch state -> parse -> snapshot -> locate -> weather (if cache expired)
+    -> features -> prediction -> recovery -> ETA -> confidence -> explanation
+    -> persist -> dashboard refresh (frontend polls the backend)
+
+The frontend NEVER calls external APIs; it polls this backend, which alone
+decides when to spend a RailRadar/Weather call (TTL + hourly budget).
+"""
+import asyncio
+import logging
+from datetime import timedelta
+
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.models import RoutePoint, Train, TrainStateSnapshot
+from app.services import simulation_service
+from app.services.event_service import add_event
+from app.services.parser import parse_train_payload
+from app.services.prediction_service import run_prediction
+from app.services.railradar_service import ExternalAPIError, fetch_cached_only, fetch_train_live
+from app.services.weather_service import get_weather
+from app.utils.timeutil import to_utc, utcnow
+
+logger = logging.getLogger("railcast.refresh")
+
+_last_refresh: dict[int, object] = {}  # train_id -> datetime of last live refresh
+_tick_counter: dict[int, int] = {}
+
+
+def effective_mode(db: Session, train: Train) -> str:
+    return simulation_service._train_mode(db, train)
+
+
+def _current_coords(db: Session, train: Train, snapshot: TrainStateSnapshot | None):
+    if snapshot is None:
+        return None, None
+    point = (
+        db.query(RoutePoint)
+        .filter(RoutePoint.train_id == train.id)
+        .filter(RoutePoint.station_code == snapshot.current_station)
+        .order_by(RoutePoint.sequence.desc())
+        .first()
+    ) or (
+        db.query(RoutePoint)
+        .filter(RoutePoint.train_id == train.id, RoutePoint.sequence <= (snapshot.current_sequence or 0))
+        .order_by(RoutePoint.sequence.desc())
+        .first()
+    )
+    return (point.latitude, point.longitude) if point else (None, None)
+
+
+def _apply_live_payload(db: Session, train: Train, payload: dict, source: str) -> TrainStateSnapshot:
+    parsed = parse_train_payload(payload)
+    now = utcnow()
+
+    train.status = parsed.status
+    train.updated_at = now
+
+    by_seq = {p.sequence: p for p in train.route_points}
+    for rp in parsed.route:
+        point = by_seq.get(rp.sequence)
+        if point is None:
+            continue
+        if rp.actual_arrival and not point.actual_arrival:
+            point.actual_arrival = to_utc(rp.actual_arrival)
+        if rp.actual_departure and not point.actual_departure:
+            point.actual_departure = to_utc(rp.actual_departure)
+        if rp.delay_arrival is not None:
+            point.delay_arrival = rp.delay_arrival
+        if rp.delay_departure is not None:
+            point.delay_departure = rp.delay_departure
+
+    covered = 0.0
+    if parsed.current_sequence:
+        anchor = by_seq.get(parsed.current_sequence)
+        if anchor and anchor.distance_km is not None:
+            covered = anchor.distance_km
+
+    snap = TrainStateSnapshot(
+        train_id=train.id, timestamp=parsed.last_updated or now,
+        current_station=parsed.current_station_code,
+        current_station_name=parsed.current_location_note or parsed.current_station_name,
+        current_sequence=parsed.current_sequence,
+        current_delay_minutes=parsed.current_delay_minutes,
+        current_speed_kmph=parsed.current_speed_kmph,
+        status=parsed.status,
+        distance_covered_km=covered,
+        data_source=source,
+    )
+    db.add(snap)
+    db.commit()
+    return snap
+
+
+def refresh_train(db: Session, train_number: str, force: bool = False) -> dict:
+    """Manual or scheduled refresh. External calls are TTL/force guarded."""
+    train = db.query(Train).filter(Train.train_number == train_number).first()
+    if train is None:
+        raise KeyError(train_number)
+
+    sim = simulation_service.get_or_create_state(db, train)
+    scenario = dict(sim.scenario or {})
+    mode = effective_mode(db, train)
+    messages: list[str] = []
+    snapshot = None
+
+    # A manual (forced) refresh in AUTO mode is an explicit "check live now" —
+    # spend one RailRadar call even if the train was in DEMO replay, so a train
+    # whose run has started flips to LIVE on demand. DATA_MODE=DEMO stays a
+    # hard zero-call guarantee.
+    attempt_live = settings.railradar_configured and (
+        mode == "LIVE" or (force and settings.data_mode != "DEMO")
+    )
+
+    if attempt_live:
+        try:
+            fetch = fetch_train_live(db, train_number, force=force)
+            snapshot = _apply_live_payload(db, train, fetch.payload, fetch.source)
+            if fetch.source == "CACHED":
+                messages.append("Live source unavailable — displaying last successful update.")
+            _last_refresh[train.id] = utcnow()
+        except ExternalAPIError as exc:
+            messages.append(f"External data temporarily unavailable ({exc}) — showing last valid prediction.")
+            add_event(db, train.id, "system", str(exc))
+            cached = fetch_cached_only(db, train_number)
+            if cached:
+                snapshot = _apply_live_payload(db, train, cached.payload, "CACHED")
+
+    if snapshot is not None:
+        lat, lng = _current_coords(db, train, snapshot)
+        weather = get_weather(
+            db, train.id, lat, lng,
+            location=snapshot.current_station_name,
+            scenario=scenario.get("weather"),
+        )
+        result = run_prediction(db, train, weather=weather, scenario=scenario,
+                                injected_delay=sim.injected_delay_minutes, snapshot=snapshot)
+        add_event(db, train.id, "prediction",
+                  f"Prediction recalculated (final delay +{result['prediction']['final_predicted_delay_minutes']} min).")
+    else:
+        # DEMO path: advance the simulated journey, then recalculate.
+        snapshot = simulation_service.advance_demo(db, train)
+        sim = simulation_service.get_or_create_state(db, train)
+        _tick_counter[train.id] = _tick_counter.get(train.id, 0) + 1
+        lat, lng = _current_coords(db, train, snapshot or _latest_snapshot(db, train))
+        weather = get_weather(
+            db, train.id, lat, lng,
+            location=(snapshot.current_station_name if snapshot else None),
+            scenario=scenario.get("weather"), allow_live=False,
+        )
+        result = run_prediction(db, train, weather=weather, scenario=scenario,
+                                injected_delay=sim.injected_delay_minutes, snapshot=snapshot)
+        ticks = _tick_counter[train.id]
+        if ticks % 6 == 1:
+            add_event(db, train.id, "prediction",
+                      f"Prediction recalculated (final delay +{result['prediction']['final_predicted_delay_minutes']} min) — SIMULATED",
+                      is_simulated=True)
+        if ticks % 6 == 3:
+            add_event(db, train.id, "weather",
+                      f"Weather refreshed: {getattr(weather, 'weather_condition', 'n/a')} "
+                      f"({getattr(weather, 'weather_risk_label', 'n/a')} risk)"
+                      + (" — SIMULATED" if getattr(weather, "is_simulated", False) else ""),
+                      is_simulated=getattr(weather, "is_simulated", False))
+
+    result["messages"] = messages
+    result["next_refresh_at"] = next_refresh_at(db, train).isoformat()
+    return result
+
+
+def _latest_snapshot(db: Session, train: Train) -> TrainStateSnapshot | None:
+    return (
+        db.query(TrainStateSnapshot)
+        .filter(TrainStateSnapshot.train_id == train.id)
+        .order_by(TrainStateSnapshot.timestamp.desc())
+        .first()
+    )
+
+
+def next_refresh_at(db: Session, train: Train):
+    last = _last_refresh.get(train.id)
+    if last is None:
+        snap = _latest_snapshot(db, train)
+        last = snap.timestamp if snap else utcnow()
+        if last.tzinfo is None:
+            from app.utils.timeutil import UTC
+
+            last = last.replace(tzinfo=UTC)
+    return last + timedelta(seconds=settings.poll_interval_seconds)
+
+
+# ---------------------------------------------------------------------------
+# Background scheduler
+# ---------------------------------------------------------------------------
+async def background_loop(app) -> None:
+    """Asyncio task: demo tick / live poll for every tracked train."""
+    interval = max(10, min(settings.demo_tick_seconds, settings.poll_interval_seconds))
+    logger.info("Background scheduler started (tick=%ss, poll=%ss, demo_scale=%sx)",
+                interval, settings.poll_interval_seconds, settings.demo_time_scale)
+    while True:
+        try:
+            await asyncio.sleep(interval)
+            _run_cycle(app)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # never kill the scheduler
+            logger.exception("Background refresh cycle failed")
+
+
+def _run_cycle(app) -> None:
+    from app.database import SessionLocal
+    from app.services.track_service import scheduler_interval_for
+
+    db = SessionLocal()
+    try:
+        trains = db.query(Train).all()
+        for train in trains:
+            try:
+                mode = effective_mode(db, train)
+                if mode == "LIVE":
+                    last = _last_refresh.get(train.id)
+                    from app.utils.timeutil import UTC
+
+                    if last and last.tzinfo is None:
+                        last = last.replace(tzinfo=UTC)
+                    # live-enabled trains poll every interval; trains that are
+                    # not actively running back off 3x to protect the quota
+                    interval = scheduler_interval_for(db, train)
+                    due = last is None or (utcnow() - last).total_seconds() >= interval
+                    if due:
+                        refresh_train(db, train.train_number, force=False)
+                else:
+                    refresh_train(db, train.train_number)
+            except Exception:
+                logger.exception("Refresh failed for train %s", train.train_number)
+    finally:
+        db.close()
