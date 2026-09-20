@@ -22,7 +22,7 @@ const config: Config = {
         },
       },
       boxShadow: {
-        glow: "0 0 24px rgba(34, 211, 238, 0.12)",
+        glow: "0 1px 3px rgba(0, 0, 0, 0.2)",
       },
       fontFamily: {
         sans: [

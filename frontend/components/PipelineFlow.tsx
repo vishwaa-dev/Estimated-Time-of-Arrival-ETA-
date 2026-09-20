@@ -18,7 +18,7 @@ export default function PipelineFlow() {
               <span className="whitespace-nowrap text-[10px] text-slate-500">{step.sub}</span>
             </div>
             {i < STEPS.length - 1 && (
-              <div className="mb-4 h-px flex-1 bg-gradient-to-r from-rail-cyan/60 to-rail-amber/40" />
+              <div className="mb-4 h-px flex-1 bg-ink-700" />
             )}
           </div>
         ))}

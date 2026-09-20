@@ -151,14 +151,14 @@ export default function TrainDashboard() {
       {/* Simulation */}
       <SimulationPanel trainNumber={trainNumber} busy={busy} onAct={act} />
 
-      {busy && <div className="fixed bottom-4 right-4 rounded-lg bg-ink-800 px-4 py-2 text-xs text-rail-cyan shadow-glow">Recalculating…</div>}
+      {busy && <div className="fixed bottom-4 right-4 rounded-lg border border-ink-600 bg-ink-800 px-4 py-2 text-xs text-slate-200 shadow-lg">Recalculating…</div>}
       {toast && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-rail-violet/50 bg-ink-800 px-4 py-2 text-xs font-semibold text-rail-violet shadow-glow">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-ink-600 bg-ink-800 px-4 py-2 text-xs font-semibold text-slate-200 shadow-lg">
           ✓ {toast}
         </div>
       )}
       {actionError && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-rail-rose/50 bg-ink-800 px-4 py-2 text-xs text-rail-rose">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-rail-rose/50 bg-ink-800 px-4 py-2 text-xs text-rail-rose shadow-lg">
           {actionError}
         </div>
       )}

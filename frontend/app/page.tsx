@@ -64,34 +64,33 @@ export default function HomePage() {
   return (
     <div className="space-y-8">
       {/* Hero */}
-      <section className="panel relative overflow-hidden px-6 py-10 sm:px-10">
-        <div className="absolute inset-0 bg-gradient-to-r from-rail-cyan/5 via-transparent to-rail-amber/5" />
+      <section className="panel relative overflow-hidden px-6 py-8 sm:px-8">
         <div className="relative max-w-3xl">
-          <p className="mb-3 inline-block rounded-full border border-rail-cyan/30 bg-rail-cyan/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-rail-cyan">
-            SIH26028 · Dynamic Forecast of Expected Time of Arrival
+          <p className="mb-2.5 inline-block rounded border border-ink-600 bg-ink-800/80 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-300">
+            Dynamic Forecast of Expected Time of Arrival
           </p>
-          <h1 className="text-3xl font-black tracking-tight text-white sm:text-4xl">
+          <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Don&apos;t just predict arrival.
             <br />
-            <span className="bg-gradient-to-r from-rail-cyan to-rail-amber bg-clip-text text-transparent">
+            <span className="text-slate-200 font-semibold">
               Forecast the journey of the delay.
             </span>
           </h1>
-          <p className="mt-3 text-sm leading-relaxed text-slate-400">
+          <p className="mt-2.5 text-sm leading-relaxed text-slate-400">
             RailCast AI continuously evaluates the live train state, weather, running
             behaviour, dwell performance and route slack to forecast how a delay will
             propagate — and how much of it the train can recover — station by station.
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
-            <span className="rounded border border-ink-600 px-2 py-1">Current State + Speed + Previous Delay</span>
+            <span className="rounded border border-ink-700 bg-ink-800/60 px-2 py-1">Current State + Speed + Previous Delay</span>
             <span>→</span>
-            <span className="rounded border border-ink-600 px-2 py-1">Prediction</span>
+            <span className="rounded border border-ink-700 bg-ink-800/60 px-2 py-1">Prediction</span>
             <span>→</span>
-            <span className="rounded border border-ink-600 px-2 py-1">Recovery</span>
+            <span className="rounded border border-ink-700 bg-ink-800/60 px-2 py-1">Recovery</span>
             <span>→</span>
-            <span className="rounded border border-ink-600 px-2 py-1">Delay Trajectory</span>
+            <span className="rounded border border-ink-700 bg-ink-800/60 px-2 py-1">Delay Trajectory</span>
             <span>→</span>
-            <span className="rounded border border-ink-600 px-2 py-1">Continuous Re-forecast</span>
+            <span className="rounded border border-ink-700 bg-ink-800/60 px-2 py-1">Continuous Re-forecast</span>
           </div>
         </div>
       </section>
@@ -100,7 +99,7 @@ export default function HomePage() {
       <section className="panel p-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <h2 className="panel-title">Track a new train · fetched once from RailRadar, stored in PostgreSQL</h2>
-          <span className="text-[10px] text-slate-500">new trains start in DEMO — switch LIVE per train to spend quota</span>
+          <span className="text-[10px] text-slate-500">switch LIVE per train to spend quota</span>
         </div>
         <div className="flex flex-col gap-3 sm:flex-row">
           <input
@@ -122,7 +121,7 @@ export default function HomePage() {
           <button
             onClick={addTrain}
             disabled={adding || !newTrainNumber.trim()}
-            className="btn bg-rail-amber/15 text-rail-amber ring-1 ring-inset ring-rail-amber/40 hover:bg-rail-amber/25 disabled:opacity-40"
+            className="btn bg-ink-800 text-slate-200 border border-ink-600 hover:bg-ink-700 disabled:opacity-40"
           >
             {adding ? "Fetching…" : "＋ Track this train"}
           </button>
@@ -171,7 +170,7 @@ export default function HomePage() {
       <section className="space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="panel-title">Tracked trains {query ? `matching “${query}”` : ""}</h2>
-          <span className="text-xs text-slate-500">{trains.length} train(s) · served from PostgreSQL</span>
+          <span className="text-xs text-slate-500">{trains.length} train(s)</span>
         </div>
 
         {error && (
@@ -258,7 +257,7 @@ function TrainCardView({ train, onChanged }: { train: TrainCard; onChanged: () =
 
       <Link
         href={`/train/${train.train_number}`}
-        className="btn mt-4 w-full bg-rail-cyan/15 text-rail-cyan ring-1 ring-inset ring-rail-cyan/40 hover:bg-rail-cyan/25"
+        className="btn mt-4 w-full bg-ink-800 text-slate-200 border border-ink-600 hover:bg-ink-700 hover:text-white"
       >
         View Intelligence →
       </Link>

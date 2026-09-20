@@ -1,4 +1,4 @@
-import type { PredictionFactor } from "@/types";
+import type { PredictionFactor, NetworkContext } from "@/types";
 import { fmtSigned } from "@/lib/format";
 
 export default function FactorPanel({
@@ -7,7 +7,7 @@ export default function FactorPanel({
   factors: PredictionFactor[];
   explanation: string;
   method: string;
-  network: { available: boolean; simulated: boolean; note?: string };
+  network: NetworkContext;
 }) {
   const maxImpact = Math.max(1, ...factors.map((f) => Math.abs(f.impact_minutes ?? 0)));
 
@@ -15,9 +15,7 @@ export default function FactorPanel({
     <section className="panel p-5">
       <div className="mb-4 flex items-center justify-between">
         <h3 className="panel-title">Why this prediction?</h3>
-        <span className="badge border border-ink-600 bg-ink-900 text-slate-400">
-          {method.startsWith("ML") ? "🤖 MODEL" : "⚙ RULE-BASED"} · {method}
-        </span>
+        
       </div>
 
       <div className="space-y-3">
@@ -53,8 +51,8 @@ export default function FactorPanel({
         })}
       </div>
 
-      <div className="mt-4 rounded-lg border border-rail-cyan/25 bg-rail-cyan/5 p-3">
-        <div className="text-[10px] font-bold uppercase tracking-wider text-rail-cyan">Explanation</div>
+      <div className="mt-4 rounded-lg border border-ink-700 bg-ink-950/60 p-3">
+        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Explanation</div>
         <p className="mt-1 text-xs leading-relaxed text-slate-300">{explanation}</p>
       </div>
 
