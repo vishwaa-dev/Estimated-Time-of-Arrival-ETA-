@@ -442,22 +442,20 @@ def run_prediction(
     current_delay = round(ctx.effective_current_delay, 1)
     final_delay = calculate_final_delay(current_delay, additional, recovery)
 
+    confidence = calculate_confidence(ctx, method, snapshot_age_minutes(ctx.snapshot, ctx.now)) + ml_conf
+    confidence = max(45.0, min(95.0, round(confidence, 0)))
+
     destination_arrival = ctx.destination.scheduled_arrival if ctx.destination else None
     if destination_arrival is None:
         predicted_eta = eta_lower = eta_upper = None
     else:
         predicted_eta = calculate_eta(destination_arrival, final_delay)
-        confidence = calculate_confidence(ctx, method, snapshot_age_minutes(ctx.snapshot, ctx.now))
-        confidence = max(45.0, min(95.0, confidence + ml_conf))
         half_low, half_high = calculate_eta_range(
             final_delay, ctx.distance_remaining_km,
             getattr(weather, "weather_risk_score", 0.0) or 0.0, confidence,
         )
         eta_lower = predicted_eta - half_low
         eta_upper = predicted_eta + half_high
-
-    confidence = calculate_confidence(ctx, method, snapshot_age_minutes(ctx.snapshot, ctx.now)) + ml_conf
-    confidence = max(45.0, min(95.0, round(confidence, 0)))
 
     factors = _build_factors(ctx, current_delay, additional, components, recovery, recovery_estimate)
     explanation = generate_prediction_explanation(

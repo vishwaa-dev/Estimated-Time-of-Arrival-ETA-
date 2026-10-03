@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.models import PredictionSnapshot, RoutePoint, Train, TrainStateSnapshot, WeatherSnapshot
+from app.models import Train, TrainStateSnapshot, WeatherSnapshot
 from app.services import refresh_service, track_service
 from app.services.event_service import recent_events
 from app.services.prediction_service import run_prediction
@@ -217,29 +217,6 @@ def toggle_live_tracking(train_number: str, body: LiveToggleBody, db: Session = 
     return to_jsonable(result)
 
 
-@router.get("/trains/{train_number}/route")
-def train_route(train_number: str, all: bool = Query(default=False), db: Session = Depends(get_db)):
-    train = _train_or_404(db, train_number)
-    query = db.query(RoutePoint).filter(RoutePoint.train_id == train.id).order_by(RoutePoint.sequence)
-    points = query.all() if all else [p for p in query.all() if p.is_halt]
-    return to_jsonable({
-        "train_number": train.train_number,
-        "route": [
-            {
-                "sequence": p.sequence, "station_code": p.station_code, "station_name": p.station_name,
-                "is_halt": p.is_halt,
-                "scheduled_arrival": p.scheduled_arrival, "scheduled_departure": p.scheduled_departure,
-                "actual_arrival": p.actual_arrival, "actual_departure": p.actual_departure,
-                "delay_arrival": p.delay_arrival, "delay_departure": p.delay_departure,
-                "distance_km": p.distance_km, "platform": p.platform,
-                "speed_to_next_kmph": p.speed_to_next_kmph,
-                "latitude": p.latitude, "longitude": p.longitude,
-            }
-            for p in points
-        ],
-    })
-
-
 @router.get("/trains/{train_number}/state")
 def train_state(train_number: str, db: Session = Depends(get_db)):
     train = _train_or_404(db, train_number)
@@ -292,43 +269,6 @@ def train_prediction(train_number: str, db: Session = Depends(get_db)):
 
 def _coords_for(db: Session, train: Train, snap):
     return refresh_service._current_coords(db, train, snap)
-
-
-@router.get("/trains/{train_number}/history")
-def train_history(train_number: str, limit: int = Query(default=20, ge=1, le=100), db: Session = Depends(get_db)):
-    train = _train_or_404(db, train_number)
-    states = (
-        db.query(TrainStateSnapshot)
-        .filter(TrainStateSnapshot.train_id == train.id)
-        .order_by(TrainStateSnapshot.timestamp.desc())
-        .limit(limit)
-        .all()
-    )
-    predictions = (
-        db.query(PredictionSnapshot)
-        .filter(PredictionSnapshot.train_id == train.id)
-        .order_by(PredictionSnapshot.timestamp.desc())
-        .limit(limit)
-        .all()
-    )
-    return to_jsonable({
-        "train_number": train.train_number,
-        "state_snapshots": [
-            {"timestamp": s.timestamp, "location": s.current_station_name,
-             "delay_minutes": s.current_delay_minutes, "speed_kmph": s.current_speed_kmph,
-             "status": s.status, "data_source": s.data_source}
-            for s in reversed(states)
-        ],
-        "predictions": [
-            {"timestamp": p.timestamp, "current_delay": p.current_delay,
-             "predicted_additional_delay": p.predicted_additional_delay,
-             "recovery_minutes": p.recovery_minutes,
-             "final_predicted_delay": p.final_predicted_delay,
-             "predicted_eta": p.predicted_eta, "confidence": p.confidence,
-             "method": p.prediction_mode}
-            for p in reversed(predictions)
-        ],
-    })
 
 
 @router.get("/trains/{train_number}/events")

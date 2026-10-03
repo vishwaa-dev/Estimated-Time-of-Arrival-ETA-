@@ -30,15 +30,6 @@ def test_search_by_number_and_name(client):
     assert r.json()["count"] >= 1
 
 
-def test_route_endpoint(client):
-    r = client.get("/api/trains/12637/route")
-    assert r.status_code == 200
-    route = r.json()["route"]
-    assert route[0]["station_code"] == "MS"
-    assert route[-1]["station_code"] == "MDU"
-    assert all(p["is_halt"] for p in route)  # halts-only by default
-
-
 def test_prediction_pipeline_contract(client):
     r = client.get("/api/trains/12637/prediction")
     assert r.status_code == 200
@@ -86,16 +77,10 @@ def test_weather_endpoint_never_crashes(client):
 
 def test_unknown_train_404(client):
     assert client.get("/api/trains/00000/prediction").status_code == 404
-    assert client.get("/api/trains/00000/route").status_code == 404
 
 
-def test_history_and_events_retained(client):
+def test_events_retained(client):
     client.post("/api/trains/12637/refresh")
-
-    r = client.get("/api/trains/12637/history")
-    assert r.status_code == 200
-    assert len(r.json()["state_snapshots"]) >= 1
-    assert len(r.json()["predictions"]) >= 1
 
     r = client.get("/api/trains/12637/events")
     assert r.status_code == 200

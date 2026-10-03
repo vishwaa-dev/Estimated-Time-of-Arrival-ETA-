@@ -186,13 +186,11 @@ API key configured, everything safely falls back to DEMO so a fresh clone always
 ```
 GET  /api/health
 GET  /api/trains
-GET  /api/trains/search?q=&source=&destination=&status=
+GET  /api/trains/search?q=
 GET  /api/trains/{train_number}
-GET  /api/trains/{train_number}/route
 GET  /api/trains/{train_number}/state
 GET  /api/trains/{train_number}/weather
 GET  /api/trains/{train_number}/prediction
-GET  /api/trains/{train_number}/history
 GET  /api/trains/{train_number}/events
 POST /api/trains/track                                 {train_number, live}
 POST /api/trains/{train_number}/live                   {enabled}
@@ -248,7 +246,7 @@ RailRadar data).
 
 **Optional ML training:** `python scripts/manage.py train-model`
 **Manual seed:** `python scripts/manage.py seed`
-**Tests:** `cd backend && python -m pytest` (39 tests: parsing, delay/dwell/recovery/ETA
+**Tests:** `cd backend && python -m pytest` (38 tests: parsing, delay/dwell/recovery/ETA
 math, feature generation, weather risk, demo simulation engine, all API endpoints)
 
 ## 21. Prototype limitations
