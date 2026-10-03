@@ -192,7 +192,6 @@ GET  /api/trains/{train_number}/state
 GET  /api/trains/{train_number}/weather
 GET  /api/trains/{train_number}/prediction
 GET  /api/trains/{train_number}/events
-POST /api/trains/track                                 {train_number, live}
 POST /api/trains/{train_number}/live                   {enabled}
 POST /api/trains/{train_number}/refresh
 ```
@@ -202,9 +201,9 @@ POST /api/trains/{train_number}/refresh
 `LIVE TRACKING: ON/OFF` button on each dashboard). Only switched-on trains are
 refreshed from RailRadar by the scheduler; the designated demo train runs the free
 DEMO simulation; everything else stays idle on real data. Trains that are not actively
-running are polled 3× slower. New trains are added via `POST /trains/track` (one
-RailRadar fetch, stored in SQLite, IDLE by default) or the *"Track a new train"* panel
-on the home page.
+running are polled 3× slower. The tracked trains are seeded from the
+`data/train_*.json` snapshots on startup — there is deliberately no "add train" UI,
+so the API surface stays minimal.
 
 Interactive docs: `http://localhost:8000/docs`.
 
@@ -246,7 +245,7 @@ RailRadar data).
 
 **Optional ML training:** `python scripts/manage.py train-model`
 **Manual seed:** `python scripts/manage.py seed`
-**Tests:** `cd backend && python -m pytest` (38 tests: parsing, delay/dwell/recovery/ETA
+**Tests:** `cd backend && python -m pytest` (36 tests: parsing, delay/dwell/recovery/ETA
 math, feature generation, weather risk, demo simulation engine, all API endpoints)
 
 ## 21. Prototype limitations

@@ -2,10 +2,9 @@ import type { PredictionFactor } from "@/types";
 import { fmtSigned } from "@/lib/format";
 
 export default function FactorPanel({
-  factors, explanation,
+  factors,
 }: {
   factors: PredictionFactor[];
-  explanation: string;
 }) {
   const maxImpact = Math.max(1, ...factors.map((f) => Math.abs(f.impact_minutes ?? 0)));
 
@@ -48,8 +47,9 @@ export default function FactorPanel({
       </div>
 
       <div className="mt-4 rounded-md border border-gray-200 bg-gray-50 p-3">
-        <div className="text-[10px] font-bold uppercase tracking-wider text-gray-500">Explanation</div>
-        <p className="mt-1 text-xs leading-relaxed text-gray-700">{explanation}</p>
+        <p className="text-xs leading-relaxed text-gray-700">
+          Bar length shows each factor&apos;s estimated impact on the final delay.
+        </p>
       </div>
     </section>
   );

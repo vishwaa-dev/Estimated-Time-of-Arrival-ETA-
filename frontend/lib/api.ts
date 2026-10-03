@@ -45,8 +45,6 @@ export const api = {
     get<{ train_number: string; events: EventItem[] }>(`/api/trains/${n}/events?limit=${limit}`),
 
   refresh: (n: string) => post<PredictionPayload>(`/api/trains/${n}/refresh`),
-  trackTrain: (trainNumber: string, live: boolean) =>
-    post<TrainCard>(`/api/trains/track`, { train_number: trainNumber, live }),
   setLive: (n: string, enabled: boolean) =>
     post<PredictionPayload>(`/api/trains/${n}/live`, { enabled }),
 };

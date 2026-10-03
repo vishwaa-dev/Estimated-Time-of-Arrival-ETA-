@@ -65,7 +65,7 @@ export default function TrainDashboard() {
               )}
             </div>
             <p className="mt-0.5 text-sm text-gray-600">
-              📍 {data?.current_state.location ?? "—"} · {data?.current_state.status ?? "—"}
+              {data?.current_state.location ?? "—"} · {data?.current_state.status ?? "—"}
               {data?.current_state.current_speed_kmph != null && (
                 <> · {Math.round(data.current_state.current_speed_kmph)} km/h</>
               )}
@@ -129,7 +129,7 @@ export default function TrainDashboard() {
 
         {/* Right column */}
         <div className="space-y-5">
-          {data && <FactorPanel factors={data.factors} explanation={data.explanation} />}
+          {data && <FactorPanel factors={data.factors} />}
           {w && <WeatherPanel weather={w} />}
           <EventTimeline events={ev} />
         </div>

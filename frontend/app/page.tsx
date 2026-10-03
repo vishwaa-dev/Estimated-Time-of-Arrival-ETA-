@@ -19,10 +19,6 @@ function StatusDot({ status }: { status: string }) {
 
 export default function HomePage() {
   const [query, setQuery] = useState("");
-  const [newTrainNumber, setNewTrainNumber] = useState("");
-  const [newTrainLive, setNewTrainLive] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const [addMessage, setAddMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const { data, error, loading, refresh } = usePolling(async () => {
     if (!query) {
@@ -42,92 +38,18 @@ export default function HomePage() {
     return () => clearTimeout(id);
   }, [query, refresh]);
 
-  const addTrain = async () => {
-    if (!newTrainNumber.trim()) return;
-    setAdding(true);
-    setAddMessage(null);
-    try {
-      const card = await api.trackTrain(newTrainNumber.trim(), newTrainLive);
-      setAddMessage({ ok: true, text: card.message ?? `Train ${card.train_number} added.` });
-      setNewTrainNumber("");
-      await refresh();
-    } catch (err) {
-      setAddMessage({ ok: false, text: err instanceof Error ? err.message : String(err) });
-    } finally {
-      setAdding(false);
-    }
-  };
-
   return (
     <div className="space-y-8">
-      {/* Hero */}
-      <section className="panel relative overflow-hidden px-6 py-8 sm:px-8">
-        <div className="relative max-w-3xl">
-          <p className="mb-2.5 inline-block rounded border border-gray-300 bg-gray-50 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-600">
-            Dynamic Forecast of Expected Time of Arrival
-          </p>
-          <h1 className="text-2xl font-bold tracking-tight text-gray-900 sm:text-3xl">
-            Don&apos;t just predict arrival.
-            <br />
-            <span className="font-semibold text-gray-700">
-              Forecast the journey of the delay.
-            </span>
-          </h1>
-          <p className="mt-2.5 text-sm leading-relaxed text-gray-600">
-            RailCast AI continuously evaluates the live train state, weather, running
-            behaviour, dwell performance and route slack to forecast how a delay will
-            propagate — and how much of it the train can recover — station by station.
-          </p>
-          <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px] text-gray-600">
-            <span className="rounded border border-gray-200 bg-gray-50 px-2 py-1">Current State + Speed + Previous Delay</span>
-            <span>→</span>
-            <span className="rounded border border-gray-200 bg-gray-50 px-2 py-1">Prediction</span>
-            <span>→</span>
-            <span className="rounded border border-gray-200 bg-gray-50 px-2 py-1">Recovery</span>
-            <span>→</span>
-            <span className="rounded border border-gray-200 bg-gray-50 px-2 py-1">Delay Trajectory</span>
-            <span>→</span>
-            <span className="rounded border border-gray-200 bg-gray-50 px-2 py-1">Continuous Re-forecast</span>
-          </div>
-        </div>
-      </section>
-
-      {/* Add any train by number */}
-      <section className="panel p-5">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="panel-title">Track a new train · fetched once from RailRadar, stored in PostgreSQL</h2>
-          <span className="text-[10px] text-gray-500">switch LIVE per train to spend quota</span>
-        </div>
-        <div className="flex flex-col gap-3 sm:flex-row">
-          <input
-            value={newTrainNumber}
-            onChange={(e) => setNewTrainNumber(e.target.value.replace(/\D/g, "").slice(0, 5))}
-            onKeyDown={(e) => e.key === "Enter" && addTrain()}
-            placeholder="Enter train number — e.g. 12951"
-            className="flex-1 rounded-md border border-gray-300 bg-white px-4 py-2.5 font-mono text-sm text-gray-900 placeholder-gray-400 outline-none focus:border-blue-500"
-          />
-          <label className="flex cursor-pointer select-none items-center gap-2 rounded-md border border-gray-300 bg-white px-3 text-xs text-gray-700">
-            <input
-              type="checkbox"
-              checked={newTrainLive}
-              onChange={(e) => setNewTrainLive(e.target.checked)}
-              className="accent-green-600"
-            />
-            Enable LIVE immediately
-          </label>
-          <button
-            onClick={addTrain}
-            disabled={adding || !newTrainNumber.trim()}
-            className="btn border border-blue-600 bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40"
-          >
-            {adding ? "Fetching…" : "＋ Track this train"}
-          </button>
-        </div>
-        {addMessage && (
-          <p className={`mt-2 text-xs ${addMessage.ok ? "text-green-700" : "text-red-600"}`}>
-            {addMessage.ok ? "✓ " : "⚠ "}{addMessage.text}
-          </p>
-        )}
+      {/* Header */}
+      <section className="panel px-6 py-6">
+        <h1 className="text-lg font-bold text-gray-900">
+          Train ETA forecasting
+        </h1>
+        <p className="mt-1 text-sm text-gray-600">
+          Tracks train delays and predicts final arrival times — recalculated
+          continuously from the train&apos;s state, its schedule and the weather
+          along the route.
+        </p>
       </section>
 
       {/* Search */}
@@ -216,7 +138,7 @@ function TrainCardView({ train, onChanged }: { train: TrainCard; onChanged: () =
       </div>
 
       <div className="mt-3 flex items-center justify-between gap-2">
-        <p className="truncate text-xs text-gray-500">📍 {train.location ?? "Position pending"}</p>
+        <p className="truncate text-xs text-gray-500">{train.location ?? "Position pending"}</p>
         <button
           onClick={toggleLive}
           disabled={busy}
@@ -235,7 +157,7 @@ function TrainCardView({ train, onChanged }: { train: TrainCard; onChanged: () =
         href={`/train/${train.train_number}`}
         className="btn mt-4 w-full border border-gray-300 bg-gray-50 text-gray-700 hover:bg-gray-100 hover:text-gray-900"
       >
-        View Intelligence →
+        View ETA →
       </Link>
     </div>
   );

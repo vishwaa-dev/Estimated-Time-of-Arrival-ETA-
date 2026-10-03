@@ -33,23 +33,6 @@ def test_toggle_rejects_unknown_train(client):
     assert client.post("/api/trains/00000/live", json={"enabled": True}).status_code == 404
 
 
-def test_track_requires_configured_key(client):
-    # conftest runs with RAILRADAR_API_KEY="" — adding a new train must fail
-    # gracefully with a helpful 400, never a 500.
-    r = client.post("/api/trains/track", json={"train_number": "12951", "live": True})
-    assert r.status_code == 400
-    assert "configured" in r.json()["detail"].lower()
-
-
-def test_track_validates_train_number(client):
-    r = client.post("/api/trains/track", json={"train_number": "abc", "live": False})
-    assert r.status_code == 400
-    assert "4-5 digits" in r.json()["detail"]
-
-    r = client.post("/api/trains/track", json={"train_number": "12", "live": False})
-    assert r.status_code == 400
-
-
 def test_effective_mode_follows_live_flag(monkeypatch):
     from app.config import settings
     from app.services.refresh_service import effective_mode

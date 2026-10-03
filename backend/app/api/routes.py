@@ -3,7 +3,7 @@ APIs (RailRadar/OpenWeather) are reached exclusively by the backend."""
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -23,11 +23,6 @@ router = APIRouter(prefix="/api")
 # --------------------------------------------------------------------------
 # Schemas (request bodies)
 # --------------------------------------------------------------------------
-class TrackBody(BaseModel):
-    train_number: str = Field(description="4-5 digit train number, e.g. 12951")
-    live: bool = Field(default=False, description="Enable live tracking immediately")
-
-
 class LiveToggleBody(BaseModel):
     enabled: bool
 
@@ -180,21 +175,6 @@ def train_detail(train_number: str, db: Session = Depends(get_db)):
     card["run_days"] = train.run_days
     card["category"] = train.category
     card["next_refresh_at"] = refresh_service.next_refresh_at(db, train)
-    return to_jsonable(card)
-
-
-@router.post("/trains/track")
-def track_new_train(body: TrackBody, db: Session = Depends(get_db)):
-    """Fetch any train by number from RailRadar (one call) and add it to the
-    database. Starts in DEMO mode unless live=True."""
-    try:
-        train, message = track_service.track_new_train(db, body.train_number, body.live)
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-    except ExternalAPIError as exc:
-        raise HTTPException(status_code=502, detail=str(exc))
-    card = _train_card(db, train)
-    card["message"] = message
     return to_jsonable(card)
 
 
