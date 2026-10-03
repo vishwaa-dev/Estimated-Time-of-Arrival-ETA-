@@ -58,9 +58,17 @@ def _apply_live_payload(db: Session, train: Train, payload: dict, source: str) -
     train.status = parsed.status
     train.updated_at = now
 
-    by_seq = {p.sequence: p for p in train.route_points}
+    # Map the live payload onto OUR seeded route. RailRadar numbers stations
+    # across its full waypoint route (hundreds of items), while a seeded route
+    # may contain only the major halts (sequences 1..6) — so match by station
+    # CODE, never by raw sequence number.
+    ours_by_code = {p.station_code: p for p in train.route_points}
+    loc_seq = parsed.current_sequence or 0
+
     for rp in parsed.route:
-        point = by_seq.get(rp.sequence)
+        if loc_seq and rp.sequence is not None and rp.sequence > loc_seq:
+            continue  # only the part of the journey already travelled
+        point = ours_by_code.get(rp.station_code)
         if point is None:
             continue
         if rp.actual_arrival and not point.actual_arrival:
@@ -72,17 +80,32 @@ def _apply_live_payload(db: Session, train: Train, payload: dict, source: str) -
         if rp.delay_departure is not None:
             point.delay_departure = rp.delay_departure
 
+    # Anchor = the halt the train is at / last passed, expressed in OUR route's
+    # sequence space, so the prediction engine sees the correct upcoming halts.
+    anchor = ours_by_code.get(parsed.current_station_code or "")
+    if anchor is None:
+        for rp in reversed(parsed.route):
+            if (
+                rp.is_halt
+                and rp.sequence is not None
+                and loc_seq
+                and rp.sequence <= loc_seq
+                and rp.station_code in ours_by_code
+            ):
+                anchor = ours_by_code[rp.station_code]
+                break
+    if anchor is None:
+        anchor = train.route_points[0] if train.route_points else None
+
     covered = 0.0
-    if parsed.current_sequence:
-        anchor = by_seq.get(parsed.current_sequence)
-        if anchor and anchor.distance_km is not None:
-            covered = anchor.distance_km
+    if anchor is not None and anchor.distance_km is not None:
+        covered = anchor.distance_km
 
     snap = TrainStateSnapshot(
         train_id=train.id, timestamp=to_utc(parsed.last_updated) if parsed.last_updated else now,
-        current_station=parsed.current_station_code,
+        current_station=anchor.station_code if anchor else parsed.current_station_code,
         current_station_name=parsed.current_location_note or parsed.current_station_name,
-        current_sequence=parsed.current_sequence,
+        current_sequence=anchor.sequence if anchor else parsed.current_sequence,
         current_delay_minutes=parsed.current_delay_minutes,
         current_speed_kmph=parsed.current_speed_kmph,
         status=parsed.status,
