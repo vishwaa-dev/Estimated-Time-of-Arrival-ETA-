@@ -14,9 +14,14 @@ export default function FactorPanel({
         <h3 className="panel-title">Why this prediction?</h3>
       </div>
 
+      {!factors.length && (
+        <p className="rounded-md border border-gray-200 bg-gray-50 p-3 text-xs text-gray-500">
+          No forecast yet — flip this train to LIVE (or check live once) so the
+          engine has fresh data to explain.
+        </p>
+      )}
       <div className="space-y-3">
-        {factors.map((f) => {
-          const impact = f.impact_minutes ?? 0;
+        {factors.map((f) => {          const impact = f.impact_minutes ?? 0;
           const width = Math.max(6, (Math.abs(impact) / maxImpact) * 100);
           const isRecovery = f.direction === "recovery";
           const barColor = isRecovery

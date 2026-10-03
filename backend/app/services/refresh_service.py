@@ -21,12 +21,31 @@ from app.services.parser import parse_train_payload
 from app.services.prediction_service import run_prediction
 from app.services.railradar_service import ExternalAPIError, fetch_cached_only, fetch_train_live
 from app.services.weather_service import get_weather
-from app.utils.timeutil import to_utc, utcnow
+from app.utils.timeutil import aware_utc, to_utc, utcnow
 
 logger = logging.getLogger("railcast.refresh")
 
 _last_refresh: dict[int, object] = {}  # train_id -> datetime of last live refresh
 _tick_counter: dict[int, int] = {}
+
+# Idle trains may serve a forecast from a recent *live* snapshot (e.g. right
+# after a manual "Check live"), but never from stale data.
+FORECAST_MAX_AGE_MINUTES = 60
+
+
+def should_forecast(train: Train, snapshot: TrainStateSnapshot | None, mode: str) -> bool:
+    """A forecast is honest only when its input data is alive: LIVE trains and
+    the demo train always forecast; idle trains only from a live/cached
+    snapshot younger than FORECAST_MAX_AGE_MINUTES."""
+    if mode in ("LIVE", "DEMO"):
+        return True
+    if snapshot is None or snapshot.data_source not in ("LIVE", "CACHED"):
+        return False
+    ts = aware_utc(snapshot.timestamp)
+    if ts is None:
+        return False
+    age_min = (utcnow() - ts).total_seconds() / 60.0
+    return age_min <= FORECAST_MAX_AGE_MINUTES
 
 
 def effective_mode(db: Session, train: Train) -> str:
@@ -186,7 +205,8 @@ def refresh_train(db: Session, train_number: str, force: bool = False) -> dict:
                       is_simulated=getattr(weather, "is_simulated", False))
     else:
         # IDLE: a real-data train with nothing new to fetch — recalculate the
-        # prediction from the last stored snapshot (no external calls).
+        # prediction from the last stored snapshot (no external calls), and
+        # forecast only if that snapshot is recent live data.
         snapshot = _latest_snapshot(db, train)
         lat, lng = _current_coords(db, train, snapshot)
         weather = get_weather(
@@ -194,7 +214,8 @@ def refresh_train(db: Session, train_number: str, force: bool = False) -> dict:
             location=(snapshot.current_station_name if snapshot else None),
             weather_mode="stored",
         )
-        result = run_prediction(db, train, weather=weather, snapshot=snapshot)
+        result = run_prediction(db, train, weather=weather, snapshot=snapshot,
+                                persist=False, forecast=should_forecast(train, snapshot, mode))
 
     result["messages"] = messages
     result["next_refresh_at"] = next_refresh_at(db, train).isoformat()

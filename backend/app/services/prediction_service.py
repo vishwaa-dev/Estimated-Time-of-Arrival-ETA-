@@ -382,9 +382,15 @@ def run_prediction(
     snapshot: TrainStateSnapshot | None = None,
     previous_snapshot: TrainStateSnapshot | None = None,
     persist: bool = True,
+    forecast: bool = True,
 ) -> dict:
     """Full pipeline: features -> prediction -> recovery -> ETA -> confidence
-    -> explanation -> trajectory -> persistence."""
+    -> explanation -> trajectory -> persistence.
+
+    `forecast=False` (IDLE trains): the data is stale by definition, so the
+    engine reports only the frozen current state — no additional delay, no
+    recovery, no ETA forecast. Numbers are not invented from old data.
+    """
     from app.services.trajectory_service import build_trajectory  # local import avoids cycle
 
     if snapshot is None:
@@ -424,52 +430,71 @@ def run_prediction(
     )
     derive_context(ctx)
 
-    # ---- ML-first with deterministic fallback ----
-    ml_estimate = predict_additional_delay_ml(ctx)
-    if ml_estimate is not None:
-        additional, method, ml_conf = ml_estimate
-        components = _rule_components_for_explanation(ctx)
-    else:
-        additional, components = predict_additional_delay(ctx)
-        method, ml_conf = "Rule-Based Prototype", 0.0
-
-    # ---- Recovery ----
-    section_dicts = _sections_as_dicts(ctx)
-    section_recoveries = calculate_section_recovery(section_dicts, ctx.scheduled_avg_speed)
-    recovery_estimate = calculate_recovery_potential(section_recoveries, ctx.effective_current_delay)
-    recovery = round(recovery_estimate.applied_recovery_minutes, 1)
-
     current_delay = round(ctx.effective_current_delay, 1)
-    final_delay = calculate_final_delay(current_delay, additional, recovery)
 
-    confidence = calculate_confidence(ctx, method, snapshot_age_minutes(ctx.snapshot, ctx.now)) + ml_conf
-    confidence = max(45.0, min(95.0, round(confidence, 0)))
+    if forecast:
+        # ---- ML-first with deterministic fallback ----
+        ml_estimate = predict_additional_delay_ml(ctx)
+        if ml_estimate is not None:
+            additional, method, ml_conf = ml_estimate
+            components = _rule_components_for_explanation(ctx)
+        else:
+            additional, components = predict_additional_delay(ctx)
+            method, ml_conf = "Rule-Based Prototype", 0.0
 
-    destination_arrival = ctx.destination.scheduled_arrival if ctx.destination else None
-    if destination_arrival is None:
-        predicted_eta = eta_lower = eta_upper = None
-    else:
-        predicted_eta = calculate_eta(destination_arrival, final_delay)
-        half_low, half_high = calculate_eta_range(
-            final_delay, ctx.distance_remaining_km,
-            getattr(weather, "weather_risk_score", 0.0) or 0.0, confidence,
+        # ---- Recovery ----
+        section_dicts = _sections_as_dicts(ctx)
+        section_recoveries = calculate_section_recovery(section_dicts, ctx.scheduled_avg_speed)
+        recovery_estimate = calculate_recovery_potential(section_recoveries, ctx.effective_current_delay)
+        recovery = round(recovery_estimate.applied_recovery_minutes, 1)
+        final_delay = calculate_final_delay(current_delay, additional, recovery)
+
+        confidence = calculate_confidence(ctx, method, snapshot_age_minutes(ctx.snapshot, ctx.now)) + ml_conf
+        confidence = max(45.0, min(95.0, round(confidence, 0)))
+
+        factors = _build_factors(ctx, current_delay, additional, components, recovery, recovery_estimate)
+        explanation = generate_prediction_explanation(
+            current_delay, additional, recovery, final_delay,
+            components, recovery_estimate, ctx.destination.station_name if ctx.destination else None,
         )
-        eta_lower = predicted_eta - half_low
-        eta_upper = predicted_eta + half_high
+        primary_reason = max(factors, key=lambda f: abs(f["impact_minutes"] or 0))["name"] if factors else "scheduled operation"
 
-    factors = _build_factors(ctx, current_delay, additional, components, recovery, recovery_estimate)
-    explanation = generate_prediction_explanation(
-        current_delay, additional, recovery, final_delay,
-        components, recovery_estimate, ctx.destination.station_name if ctx.destination else None,
-    )
-    primary_reason = max(factors, key=lambda f: abs(f["impact_minutes"] or 0))["name"] if factors else "scheduled operation"
+        trajectory = build_trajectory(ctx, current_delay, additional, recovery, recovery_estimate, confidence, final_delay)
 
-    trajectory = build_trajectory(ctx, current_delay, additional, recovery, recovery_estimate, confidence, final_delay)
+        destination_arrival = ctx.destination.scheduled_arrival if ctx.destination else None
+        if destination_arrival is None:
+            predicted_eta = eta_lower = eta_upper = None
+        else:
+            predicted_eta = calculate_eta(destination_arrival, final_delay)
+            half_low, half_high = calculate_eta_range(
+                final_delay, ctx.distance_remaining_km,
+                getattr(weather, "weather_risk_score", 0.0) or 0.0, confidence,
+            )
+            eta_lower = predicted_eta - half_low
+            eta_upper = predicted_eta + half_high
+    else:
+        additional = recovery = final_delay = None
+        confidence = None
+        predicted_eta = eta_lower = eta_upper = None
+        method = "No forecast (train idle)"
+        section_recoveries = []
+        recovery_estimate = RecoveryEstimate()
+        factors = []
+        explanation = ""
+        primary_reason = "awaiting live data"
+        destination_arrival = ctx.destination.scheduled_arrival if ctx.destination else None
+        # Observed history + current position only — no predicted stations.
+        trajectory = [
+            p for p in build_trajectory(ctx, current_delay, 0.0, 0.0, recovery_estimate, 0.0, current_delay)
+            if p["kind"] != "predicted"
+        ]
 
     data_mode = (
         "LIVE" if (snapshot and snapshot.data_source == "LIVE")
         else ("CACHED" if snapshot and snapshot.data_source == "CACHED" else "DEMO")
     )
+    if not forecast:
+        data_mode = "IDLE"
     result = {
         "train_number": train.train_number,
         "train_name": train.train_name,
@@ -505,6 +530,7 @@ def run_prediction(
         },
         "trajectory": trajectory,
         "data_mode": data_mode,
+        "forecast_available": forecast,
         "simulated": data_mode == "DEMO",
         "last_state_update": snapshot.timestamp if snapshot else None,
         "updated_at": ctx.now.isoformat(),

@@ -178,8 +178,10 @@ jitter, so forecasts keep changing naturally, and every simulated artifact is fl
 `SIMULATED`. A demo that never spends an API call, forever.
 
 All other trains are **real-data only**: they show their last actual RailRadar snapshot
-(honestly timestamped) until you flip their LIVE switch or press *Check live*. With no
-API key configured, everything safely falls back to DEMO so a fresh clone always works.
+(honestly timestamped) until you flip their LIVE switch or press *Check live* — and
+while idle they deliberately get **no forecast**: numbers are never invented from
+stale data. With no API key configured, everything safely falls back to DEMO so a
+fresh clone always works.
 
 ## 14. API endpoints
 

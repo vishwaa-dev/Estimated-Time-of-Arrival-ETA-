@@ -6,7 +6,8 @@ export default function ETATrajectoryTable({ trajectory }: { trajectory: Traject
   if (!predicted.length) {
     return (
       <section className="panel p-5 text-sm text-gray-500">
-        No upcoming halts in the projection (journey complete or awaiting departure).
+        No forecast shown — the journey is complete, or the train is idle
+        (flip it to LIVE to generate the station-by-station forecast).
       </section>
     );
   }

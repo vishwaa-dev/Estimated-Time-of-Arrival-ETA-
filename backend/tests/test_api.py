@@ -79,6 +79,24 @@ def test_unknown_train_404(client):
     assert client.get("/api/trains/00000/prediction").status_code == 404
 
 
+def test_idle_train_serves_no_forecast(client, monkeypatch):
+    # AUTO mode with a configured key: non-demo trains are IDLE -> the API
+    # reports the frozen state but must NOT invent a forecast from stale data.
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_mode", "AUTO")
+    monkeypatch.setattr(settings, "railradar_api_key", "test-key", raising=False)
+
+    r = client.get("/api/trains/12903/prediction")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["forecast_available"] is False
+    assert body["data_mode"] == "IDLE"
+    assert body["prediction"]["final_predicted_delay_minutes"] is None
+    assert body["prediction"]["confidence"] is None
+    assert all(p["kind"] != "predicted" for p in body["trajectory"])
+
+
 def test_events_retained(client):
     client.post("/api/trains/12637/refresh")
 

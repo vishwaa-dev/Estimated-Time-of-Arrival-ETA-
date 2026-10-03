@@ -67,6 +67,14 @@ def _weather_mode(db: Session, train: Train) -> str:
     return "demo" if mode == "DEMO" else "stored"
 
 
+def _forecast_mode(db: Session, train: Train, snap: TrainStateSnapshot | None) -> bool:
+    """IDLE trains get no forecast from stale data — but a recent live snapshot
+    (e.g. right after 'Check live') is fresh enough to forecast from."""
+    return refresh_service.should_forecast(
+        train, snap, refresh_service.effective_mode(db, train)
+    )
+
+
 def _weather_payload(db: Session, train: Train) -> dict:
     """Serves cached/simulated weather WITHOUT spending an external call from
     a GET; only the refresh pipeline fetches live weather (TTL-guarded)."""
@@ -241,6 +249,7 @@ def train_prediction(train_number: str, db: Session = Depends(get_db)):
     )
     result = run_prediction(
         db, train, weather=weather, snapshot=snap, persist=False,
+        forecast=_forecast_mode(db, train, snap),
     )
     result["live_enabled"] = bool(getattr(train, "live_enabled", False))
     result["next_refresh_at"] = refresh_service.next_refresh_at(db, train)
@@ -285,4 +294,5 @@ def _recalc_current(db: Session, train: Train) -> dict:
     )
     return run_prediction(
         db, train, weather=weather, snapshot=snap, persist=True,
+        forecast=_forecast_mode(db, train, snap),
     )

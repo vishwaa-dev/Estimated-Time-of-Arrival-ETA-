@@ -16,9 +16,12 @@ function Card({
 export default function MetricCards({ data }: { data: PredictionPayload }) {
   const p = data.prediction;
   const c = data.current_state;
+  const idle = data.forecast_available === false;
+  const finalDelay = p.final_predicted_delay_minutes;
   const delayColor =
-    p.final_predicted_delay_minutes > 15 ? "text-red-600"
-    : p.final_predicted_delay_minutes > 5 ? "text-amber-600"
+    finalDelay == null ? "text-gray-500"
+    : finalDelay > 15 ? "text-red-600"
+    : finalDelay > 5 ? "text-amber-600"
     : "text-green-600";
 
   return (
@@ -31,8 +34,8 @@ export default function MetricCards({ data }: { data: PredictionPayload }) {
       />
       <Card
         label="Predicted final delay"
-        value={fmtDelay(p.final_predicted_delay_minutes)}
-        sub={`${data.primary_reason.toLowerCase()} driving`}
+        value={fmtDelay(finalDelay)}
+        sub={idle ? "go live for a forecast" : `${data.primary_reason.toLowerCase()} driving`}
         accent={delayColor}
       />
       <Card
@@ -44,20 +47,20 @@ export default function MetricCards({ data }: { data: PredictionPayload }) {
       />
       <Card
         label="ETA range"
-        value={`${fmtTime(p.eta_lower_bound)} – ${fmtTime(p.eta_upper_bound)}`}
+        value={p.eta_lower_bound && p.eta_upper_bound ? `${fmtTime(p.eta_lower_bound)} – ${fmtTime(p.eta_upper_bound)}` : "—"}
         sub="estimated interval"
         accent="text-sky-600"
       />
       <Card
         label="Confidence"
-        value={`${Math.round(p.confidence)}%`}
+        value={p.confidence != null ? `${Math.round(p.confidence)}%` : "—"}
         sub={p.confidence_label}
         accent="text-purple-600"
       />
       <Card
         label="Recovery potential"
-        value={`${Math.round(data.recovery_summary.applied_recovery_minutes)} min`}
-        sub={data.recovery_summary.capped_by ? `capped: ${data.recovery_summary.capped_by}` : "from route slack"}
+        value={idle ? "—" : `${Math.round(data.recovery_summary.applied_recovery_minutes)} min`}
+        sub={idle ? "no forecast while idle" : data.recovery_summary.capped_by ? `capped: ${data.recovery_summary.capped_by}` : "from route slack"}
         accent="text-green-600"
       />
     </section>

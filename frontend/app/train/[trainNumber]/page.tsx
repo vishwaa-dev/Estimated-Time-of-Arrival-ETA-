@@ -107,6 +107,14 @@ export default function TrainDashboard() {
           ⚠ {messages.join(" · ")}
         </div>
       )}
+      {data && data.forecast_available === false && (
+        <div className="panel border-gray-300 bg-gray-50 p-3 text-xs text-gray-600">
+          This train is idle — the numbers below are its last real snapshot, not a
+          forecast. Toggle <span className="font-semibold">LIVE TRACKING</span> on, or
+          press <span className="font-semibold">⇡ Check live</span> for a one-off fetch,
+          and the forecast engine takes over.
+        </div>
+      )}
       {prediction.error && (
         <div className="panel border-red-300 bg-red-50 p-3 text-xs text-red-700">
           Backend unreachable — {prediction.error}. The dashboard will retry automatically.

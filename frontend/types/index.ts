@@ -30,15 +30,15 @@ export interface PredictionFactor {
 }
 
 export interface PredictionBlock {
-  predicted_additional_delay_minutes: number;
-  recovery_minutes: number;
-  final_predicted_delay_minutes: number;
+  predicted_additional_delay_minutes: number | null;
+  recovery_minutes: number | null;
+  final_predicted_delay_minutes: number | null;
   predicted_eta: string | null;
   eta_lower_bound: string | null;
   eta_upper_bound: string | null;
-  confidence: number;
+  confidence: number | null;
   confidence_label: string;
-  prediction_method: string;
+  prediction_method: string | null;
   scheduled_arrival: string | null;
 }
 
@@ -96,6 +96,7 @@ export interface PredictionPayload {
   };
   trajectory: TrajectoryPoint[];
   data_mode: string;
+  forecast_available: boolean;
   simulated: boolean;
   live_enabled?: boolean;
   last_state_update?: string | null;
