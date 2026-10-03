@@ -45,12 +45,6 @@ export default function FactorPanel({
           );
         })}
       </div>
-
-      <div className="mt-4 rounded-md border border-gray-200 bg-gray-50 p-3">
-        <p className="text-xs leading-relaxed text-gray-700">
-          Bar length shows each factor&apos;s estimated impact on the final delay.
-        </p>
-      </div>
     </section>
   );
 }

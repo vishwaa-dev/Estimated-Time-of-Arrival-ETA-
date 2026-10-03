@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useState } from "react";
 import { api } from "@/lib/api";
 import { usePolling } from "@/hooks/usePolling";
-import { fmtClock } from "@/lib/format";
 import type { PredictionPayload, WeatherPayload, EventItem } from "@/types";
 import MetricCards from "@/components/MetricCards";
 import DelayTrajectoryChart from "@/components/DelayTrajectoryChart";
@@ -146,10 +145,6 @@ export default function TrainDashboard() {
           {actionError}
         </div>
       )}
-      <p className="pb-2 text-center text-[10px] text-gray-400">
-        Frontend polls only this dashboard API (last sync {fmtClock(data?.updated_at)}) —
-        external RailRadar/Weather calls happen exclusively inside the backend on its own schedule.
-      </p>
     </div>
   );
 }
