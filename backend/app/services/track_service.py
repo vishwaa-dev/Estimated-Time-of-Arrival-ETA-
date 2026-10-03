@@ -23,7 +23,10 @@ def set_live_tracking(db: Session, train: Train, enabled: bool) -> str:
             f"every {settings.poll_interval_seconds}s."
         )
     else:
-        message = f"Live tracking PAUSED for {train.train_number} — train returns to the DEMO simulation (zero API calls)."
+        message = (
+            f"Live tracking PAUSED for {train.train_number} — the train keeps showing "
+            f"its last real snapshot until re-enabled."
+        )
     add_event(db, train.id, "system", message)
     db.commit()
     return message
