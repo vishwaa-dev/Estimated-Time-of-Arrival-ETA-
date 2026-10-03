@@ -14,8 +14,6 @@ import ETATrajectoryTable from "@/components/ETATrajectoryTable";
 import RecoveryMap from "@/components/RecoveryMap";
 import WeatherPanel from "@/components/WeatherPanel";
 import EventTimeline from "@/components/EventTimeline";
-import SimulationPanel from "@/components/SimulationPanel";
-import PipelineFlow from "@/components/PipelineFlow";
 import LiveUpdateIndicator from "@/components/LiveUpdateIndicator";
 
 export default function TrainDashboard() {
@@ -34,7 +32,7 @@ export default function TrainDashboard() {
     setActionError(null);
     try {
       const result = await fn();
-      setToast(result.simulation_message ?? result.message ?? doneMessage ?? "Prediction recalculated");
+      setToast(result.message ?? doneMessage ?? "Prediction recalculated");
       await Promise.all([prediction.refresh(), events.refresh(), weather.refresh()]);
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
@@ -57,24 +55,16 @@ export default function TrainDashboard() {
       {/* Header */}
       <div className="panel flex flex-col gap-3 p-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
-          <Link href="/" className="mt-1 text-slate-500 hover:text-slate-300" aria-label="Back">←</Link>
+          <Link href="/" className="mt-1 text-gray-400 hover:text-gray-600" aria-label="Back">←</Link>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="font-mono text-2xl font-bold text-rail-amber">{trainNumber}</h1>
-              <h2 className="text-lg font-semibold text-white">{data?.train_name ?? "Loading…"}</h2>
-              <span
-                className={`badge border ${
-                  simulated
-                    ? "border-rail-violet/40 bg-rail-violet/15 text-rail-violet"
-                    : mode === "LIVE"
-                    ? "border-rail-emerald/40 bg-rail-emerald/15 text-rail-emerald"
-                    : "border-rail-amber/40 bg-rail-amber/15 text-rail-amber"
-                }`}
-              >
-                {simulated ? "SIMULATED" : mode === "LIVE" ? "● LIVE DATA" : "DEMO / SIMULATION DATA"}
-              </span>
+              <h1 className="font-mono text-2xl font-bold text-blue-700">{trainNumber}</h1>
+              <h2 className="text-lg font-semibold text-gray-900">{data?.train_name ?? "Loading…"}</h2>
+              {!simulated && mode === "LIVE" && (
+                <span className="badge border border-green-300 bg-green-100 text-green-700">● LIVE DATA</span>
+              )}
             </div>
-            <p className="mt-0.5 text-sm text-slate-400">
+            <p className="mt-0.5 text-sm text-gray-600">
               📍 {data?.current_state.location ?? "—"} · {data?.current_state.status ?? "—"}
               {data?.current_state.current_speed_kmph != null && (
                 <> · {Math.round(data.current_state.current_speed_kmph)} km/h</>
@@ -89,17 +79,17 @@ export default function TrainDashboard() {
               onClick={() => act(() => api.setLive(trainNumber, !liveOn))}
               className={`btn disabled:opacity-40 ${
                 liveOn
-                  ? "border border-rail-emerald/40 bg-rail-emerald/10 text-rail-emerald hover:bg-rail-emerald/20"
-                  : "border border-ink-600 bg-ink-900 text-slate-300 hover:border-rail-emerald/50 hover:text-rail-emerald"
+                  ? "border border-green-500 bg-green-50 text-green-700 hover:bg-green-100"
+                  : "border border-gray-300 bg-white text-gray-700 hover:border-green-500 hover:text-green-700"
               }`}
-              title="Only trains with LIVE ON are refreshed from RailRadar by the scheduler — everything else runs the free DEMO simulation"
+              title="Only trains with LIVE ON are refreshed from RailRadar by the scheduler"
             >
               {liveOn ? "● LIVE TRACKING: ON" : "○ LIVE TRACKING: OFF"}
             </button>
             <button
               disabled={busy}
               onClick={() => act(() => api.refresh(trainNumber), "Live check complete")}
-              className="btn border border-rail-cyan/40 bg-rail-cyan/10 text-rail-cyan hover:bg-rail-cyan/20 disabled:opacity-40"
+              className="btn border border-sky-500 bg-sky-50 text-sky-700 hover:bg-sky-100 disabled:opacity-40"
               title="Force one live fetch from RailRadar now (spends 1 API call)"
             >
               ⇡ Check live
@@ -114,21 +104,18 @@ export default function TrainDashboard() {
       </div>
 
       {messages.length > 0 && (
-        <div className="panel border-rail-amber/40 bg-rail-amber/5 p-3 text-xs text-rail-amber">
+        <div className="panel border-amber-300 bg-amber-50 p-3 text-xs text-amber-700">
           ⚠ {messages.join(" · ")}
         </div>
       )}
       {prediction.error && (
-        <div className="panel border-rail-rose/40 bg-rail-rose/5 p-3 text-xs text-rail-rose">
+        <div className="panel border-red-300 bg-red-50 p-3 text-xs text-red-700">
           Backend unreachable — {prediction.error}. The dashboard will retry automatically.
         </div>
       )}
 
       {/* Core metrics */}
       {data && <MetricCards data={data} />}
-
-      {/* Pipeline */}
-      <PipelineFlow />
 
       <div className="grid gap-5 lg:grid-cols-[2fr_1fr]">
         {/* Delay trajectory chart */}
@@ -142,27 +129,24 @@ export default function TrainDashboard() {
 
         {/* Right column */}
         <div className="space-y-5">
-          {data && <FactorPanel factors={data.factors} explanation={data.explanation} method={data.prediction.prediction_method} network={data.network_context} />}
+          {data && <FactorPanel factors={data.factors} explanation={data.explanation} />}
           {w && <WeatherPanel weather={w} />}
           <EventTimeline events={ev} />
         </div>
       </div>
 
-      {/* Simulation */}
-      <SimulationPanel trainNumber={trainNumber} busy={busy} onAct={act} />
-
-      {busy && <div className="fixed bottom-4 right-4 rounded-lg border border-ink-600 bg-ink-800 px-4 py-2 text-xs text-slate-200 shadow-lg">Recalculating…</div>}
+      {busy && <div className="fixed bottom-4 right-4 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs text-gray-700 shadow-lg">Recalculating…</div>}
       {toast && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-ink-600 bg-ink-800 px-4 py-2 text-xs font-semibold text-slate-200 shadow-lg">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-md border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-gray-800 shadow-lg">
           ✓ {toast}
         </div>
       )}
       {actionError && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-rail-rose/50 bg-ink-800 px-4 py-2 text-xs text-rail-rose shadow-lg">
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 rounded-md border border-red-300 bg-white px-4 py-2 text-xs text-red-600 shadow-lg">
           {actionError}
         </div>
       )}
-      <p className="pb-2 text-center text-[10px] text-slate-600">
+      <p className="pb-2 text-center text-[10px] text-gray-400">
         Frontend polls only this dashboard API (last sync {fmtClock(data?.updated_at)}) —
         external RailRadar/Weather calls happen exclusively inside the backend on its own schedule.
       </p>

@@ -59,7 +59,6 @@ class RecoveryEstimate:
     raw_recoverable_minutes: float = 0.0
     applied_recovery_minutes: float = 0.0
     capped_by: str | None = None  # "current delay" / "max recovery cap" / None
-    dwell_recovery_minutes: float = 0.0
 
 
 def _minutes_between(start, end) -> float | None:
@@ -72,7 +71,6 @@ def _minutes_between(start, end) -> float | None:
 def calculate_section_recovery(
     sections: list[dict],
     scheduled_avg_speed_kmph: float,
-    recovery_boost_minutes: float = 0.0,
 ) -> list[SectionRecovery]:
     """`sections` = upcoming halt-to-halt sections, each dict with:
     from_code/from_name/to_code/to_name, distance_km,
@@ -116,9 +114,6 @@ def calculate_section_recovery(
                 classification=classification, reason=reason,
             )
         )
-    if results and recovery_boost_minutes > 0:
-        results[-1].total_recoverable_minutes += recovery_boost_minutes
-        results[-1].reason += " + simulated early-departure recovery"
     return results
 
 
@@ -130,8 +125,7 @@ def calculate_recovery_potential(
     """Bounded recovery: never exceeds current delay or the configured cap."""
     cap = max_recovery if max_recovery is not None else settings.max_recovery_minutes
     raw = sum(s.total_recoverable_minutes for s in sections)
-    dwell_total = sum(s.dwell_recovery_minutes for s in sections)
-    estimate = RecoveryEstimate(sections=sections, raw_recoverable_minutes=raw, dwell_recovery_minutes=dwell_total)
+    estimate = RecoveryEstimate(sections=sections, raw_recoverable_minutes=raw)
 
     if current_delay_minutes <= 0:
         estimate.applied_recovery_minutes = 0.0

@@ -3,7 +3,7 @@ from datetime import timedelta
 from types import SimpleNamespace
 
 from app.services.prediction_service import (
-    calculate_current_delay,
+    PredictionContext,
     calculate_dwell_deviation,
     calculate_eta,
     calculate_final_delay,
@@ -41,10 +41,18 @@ def test_eta_adds_final_delay():
     assert calculate_eta(base, 10) == base + timedelta(minutes=10)
 
 
-def test_current_delay_includes_injection():
+def test_current_delay_from_snapshot():
     snap = SimpleNamespace(current_delay_minutes=8.0)
-    assert calculate_current_delay(snap, injected=5.0) == 13.0
-    assert calculate_current_delay(None) == 0.0
+    ctx = PredictionContext(train=None, snapshot=snap, previous_snapshot=None, route=[], weather=None)
+    assert ctx.effective_current_delay == 8.0
+    # negative reported delay floors at zero, missing snapshot is zero
+    late_but_ok = PredictionContext(
+        train=None, snapshot=SimpleNamespace(current_delay_minutes=-4.0),
+        previous_snapshot=None, route=[], weather=None,
+    )
+    assert late_but_ok.effective_current_delay == 0.0
+    empty = PredictionContext(train=None, snapshot=None, previous_snapshot=None, route=[], weather=None)
+    assert empty.effective_current_delay == 0.0
 
 
 def test_dwell_deviation_positive_when_stops_run_long():

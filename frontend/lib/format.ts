@@ -63,11 +63,11 @@ export function countdown(iso: string | null | undefined): string {
 
 export function riskColor(label: string): string {
   switch (label) {
-    case "NORMAL": return "text-rail-emerald";
-    case "LOW": return "text-rail-cyan";
-    case "MEDIUM": return "text-rail-amber";
-    case "HIGH": return "text-orange-400";
-    case "VERY HIGH": return "text-rail-rose";
-    default: return "text-slate-400";
+    case "NORMAL": return "text-green-600";
+    case "LOW": return "text-sky-600";
+    case "MEDIUM": return "text-amber-600";
+    case "HIGH": return "text-orange-600";
+    case "VERY HIGH": return "text-red-600";
+    default: return "text-gray-500";
   }
 }

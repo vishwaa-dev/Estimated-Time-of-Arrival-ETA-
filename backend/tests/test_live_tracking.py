@@ -52,25 +52,35 @@ def test_track_validates_train_number(client):
 
 def test_effective_mode_follows_live_flag(monkeypatch):
     from app.config import settings
-    from app.services import track_service
+    from app.services.refresh_service import effective_mode
 
     monkeypatch.setattr(settings, "data_mode", "AUTO")
     monkeypatch.setattr(settings, "railradar_api_key", "test-key", raising=False)
 
     class FakeTrain:
-        train_number = "99999"
+        train_number = "12903"   # a normal (non-demo) train
         live_enabled = False
 
-    assert track_service.effective_mode(None, FakeTrain()) == "DEMO"
+    # normal train, LIVE off → IDLE (real-data only, no simulation)
+    assert effective_mode(None, FakeTrain()) == "IDLE"
     FakeTrain.live_enabled = True
-    assert track_service.effective_mode(None, FakeTrain()) == "LIVE"
+    assert effective_mode(None, FakeTrain()) == "LIVE"
 
+    # no API key → hard zero-call fallback: everything simulated
     monkeypatch.setattr(settings, "railradar_api_key", "", raising=False)
-    assert track_service.effective_mode(None, FakeTrain()) == "DEMO"
+    assert effective_mode(None, FakeTrain()) == "DEMO"
 
+    # DATA_MODE=DEMO stays a hard zero-call guarantee even with a key
+    monkeypatch.setattr(settings, "railradar_api_key", "test-key", raising=False)
     monkeypatch.setattr(settings, "data_mode", "DEMO")
     FakeTrain.live_enabled = True
-    assert track_service.effective_mode(None, FakeTrain()) == "DEMO"  # hard zero-call guarantee
+    assert effective_mode(None, FakeTrain()) == "DEMO"
+
+    # the designated demo train always has the demo option in AUTO mode
+    monkeypatch.setattr(settings, "data_mode", "AUTO")
+    FakeTrain.train_number = "12637"
+    FakeTrain.live_enabled = False
+    assert effective_mode(None, FakeTrain()) == "DEMO"
 
 
 def test_scheduler_interval_backs_off_when_not_running(client):

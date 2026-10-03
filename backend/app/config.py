@@ -44,10 +44,8 @@ class Settings(BaseSettings):
     # --- Demo simulation ---
     demo_time_scale: int = 60      # 1 real second == 60 simulated seconds
     demo_tick_seconds: int = 45    # backend demo/recalc tick
+    demo_train_number: str = "12637"  # the only train that runs the DEMO replay
 
-    # --- Server ---
-    api_host: str = "0.0.0.0"
-    api_port: int = 8000
     cors_origins: str = "http://localhost:3000"
 
     @property

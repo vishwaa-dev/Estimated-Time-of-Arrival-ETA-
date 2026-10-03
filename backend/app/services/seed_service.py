@@ -1,4 +1,4 @@
-"""Seeds PostgreSQL/SQLite from the provided train JSON snapshots.
+"""Seeds the SQLite database from the train JSON snapshots in /data.
 
 Idempotent: a train is (re-)seeded only when missing or when its route is
 empty. The seed creates:
@@ -6,7 +6,6 @@ empty. The seed creates:
   - an initial train_state_snapshot (data_source=SEED)
   - a SimulationState anchor (demo clock starts at the journey's departure)
 """
-from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy.orm import Session
@@ -40,10 +39,10 @@ def _seed_one(db: Session, payload: dict, source_label: str) -> Train | None:
     train.scheduled_duration_minutes = parsed.scheduled_duration_minutes
     train.total_halts = parsed.total_halts
     train.status = parsed.status
-    train.data_mode = "DEMO"
-    # A train whose snapshot already shows a live run starts with live tracking
-    # enabled; everything else begins in DEMO until the user switches it on.
-    train.live_enabled = parsed.status == "running"
+    # Live tracking is opt-in per train; new seeds always start with real-data
+    # trains idle (or demo for the designated demo train) until the user
+    # flips the LIVE switch.
+    train.live_enabled = False
     train.updated_at = now
 
     if train.id is None:
@@ -86,7 +85,7 @@ def _seed_one(db: Session, payload: dict, source_label: str) -> Train | None:
         db.add(
             TrainStateSnapshot(
                 train_id=train.id,
-                timestamp=parsed.last_updated or now,
+                timestamp=to_utc(parsed.last_updated) if parsed.last_updated else now,
                 current_station=parsed.current_station_code,
                 current_station_name=parsed.current_location_note or parsed.current_station_name,
                 current_sequence=parsed.current_sequence,
@@ -104,12 +103,9 @@ def _seed_one(db: Session, payload: dict, source_label: str) -> Train | None:
     if sim is None:
         sim = SimulationState(train_id=train.id)
         db.add(sim)
-    sim.scenario = {}
-    sim.injected_delay_minutes = 0.0
     sim.demo_delay_minutes = 0.0
     sim.demo_last_sim_time = None
     sim.demo_anchor_time = None
-    sim.active = True
     sim.updated_at = now
 
     add_event(

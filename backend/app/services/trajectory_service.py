@@ -12,8 +12,6 @@ ahead (floor 55) and the ETA band widens with distance.
 """
 from datetime import timedelta
 
-from app.services.prediction_context_shim import route_sections
-
 
 def _observed_delay(point) -> float | None:
     if point.delay_arrival is not None:
@@ -74,7 +72,6 @@ def build_trajectory(
     # cumulative raw-recoverable per section (for progressive recovery)
     raws = [s.total_recoverable_minutes for s in recovery_estimate.sections] or []
     total_raw = sum(raws) or 1.0
-    sections = route_sections(ctx)
 
     for i, halt in enumerate(ctx.upcoming_halts):
         dist_j = halt.distance_km or current_distance

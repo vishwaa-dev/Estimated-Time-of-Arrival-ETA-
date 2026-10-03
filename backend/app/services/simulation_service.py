@@ -1,12 +1,12 @@
-"""Simulation engine — DEMO mode journey + scenario controls.
+"""Simulation engine — DEMO mode journey.
 
 DEMO journey: a virtual clock replays the seeded schedule at DEMO_TIME_SCALE
 (1 real second == DEMO_TIME_SCALE simulated seconds, default 60x). The virtual
-delay evolves with scenario-driven drift + mean reversion + small jitter. The
-train's position at any moment is derived from (simulated time - delay), i.e.
-the train runs BEHIND the timetable by its current delay. Passing a halt writes
-SIMULATED actual arrival/departure onto the route points so the observed
-trajectory works, and logs a clearly-marked simulated event.
+delay evolves with mean reversion + small jitter. The train's position at any
+moment is derived from (simulated time - delay), i.e. the train runs BEHIND the
+timetable by its current delay. Passing a halt writes SIMULATED actual
+arrival/departure onto the route points so the observed trajectory works, and
+logs a clearly-marked simulated event.
 
 Nothing here is ever presented as real railway data — every artifact is
 labelled DEMO/SIMULATED by the API/UI layers.
@@ -21,30 +21,14 @@ from app.models import RoutePoint, SimulationState, Train, TrainStateSnapshot
 from app.services.event_service import add_event
 from app.utils.timeutil import utcnow
 
-# Per 10 simulated minutes, in minutes of delay
-SCENARIO_DRIFT = {
-    "weather:light_rain": 0.04, "weather:heavy_rain": 0.10, "weather:severe": 0.20,
-    "network:moderate": 0.08, "network:high": 0.15,
-    "track:restricted": 0.12, "dwell:extended": 0.04,
-    "speed:reduced": 0.06, "speed:very_low": 0.12,
-}
-SPEED_MULTIPLIER = {"reduced": 0.6, "very_low": 0.35}
-
 
 def get_or_create_state(db: Session, train: Train) -> SimulationState:
     sim = db.query(SimulationState).filter(SimulationState.train_id == train.id).first()
     if sim is None:
-        sim = SimulationState(train_id=train.id, scenario={}, active=True, updated_at=utcnow())
+        sim = SimulationState(train_id=train.id, updated_at=utcnow())
         db.add(sim)
         db.flush()
     return sim
-
-
-def _scenario_drift(scenario: dict) -> float:
-    drift = 0.0
-    for key, value in scenario.items():
-        drift += SCENARIO_DRIFT.get(f"{key}:{value}", 0.0)
-    return drift
 
 
 def compute_demo_clock(sim: SimulationState, train: Train, now: datetime) -> tuple[datetime, bool]:
@@ -53,6 +37,11 @@ def compute_demo_clock(sim: SimulationState, train: Train, now: datetime) -> tup
     The virtual clock starts at the journey's first scheduled departure the
     moment the simulation is seeded/reset, then advances at DEMO_TIME_SCALE.
     After arrival + 30 sim-minutes the run loops, so a demo never dead-ends.
+
+    The elapsed virtual time is taken modulo the journey length, so the clock
+    always lands inside the current run — even if the backend was stopped for
+    days (otherwise one rewind per tick could never catch up and every train
+    would permanently sit at "reached").
     """
     route = list(train.route_points)
     first_departure = next((p.scheduled_departure for p in route if p.scheduled_departure), None)
@@ -69,20 +58,27 @@ def compute_demo_clock(sim: SimulationState, train: Train, now: datetime) -> tup
 
         anchor = anchor.replace(tzinfo=UTC)
     elapsed_real = (now - anchor).total_seconds()
-    sim_time = first_departure + timedelta(seconds=elapsed_real * settings.demo_time_scale)
+    elapsed_sim = elapsed_real * settings.demo_time_scale
 
     halts = [p for p in route if p.is_halt and p.scheduled_arrival is not None]
-    if not halts:
-        return sim_time, False
-    final_arrival = halts[-1].scheduled_arrival
-    loop_end = final_arrival + timedelta(minutes=30)
-    if sim_time > loop_end:
-        # wrap: restart the run from the first departure
-        overshoot = (sim_time - loop_end).total_seconds()
-        sim_time = first_departure + timedelta(seconds=overshoot)
-        _clear_demo_actuals(train)
-        return sim_time, True
-    return sim_time, False
+    final_arrival = halts[-1].scheduled_arrival if halts else None
+    loop_end = final_arrival + timedelta(minutes=30) if final_arrival else None
+    journey_seconds = (loop_end - first_departure).total_seconds() if loop_end else None
+    if not journey_seconds or journey_seconds <= 0:
+        return first_departure + timedelta(seconds=elapsed_sim), False
+
+    sim_time = first_departure + timedelta(seconds=elapsed_sim % journey_seconds)
+    if loop_end and sim_time > loop_end:
+        sim_time = loop_end
+
+    # wrapped when the clock went backwards between ticks (a new run started)
+    last = sim.demo_last_sim_time
+    if last is not None and last.tzinfo is None:
+        from app.utils.timeutil import UTC
+
+        last = last.replace(tzinfo=UTC)
+    wrapped = last is not None and sim_time < last
+    return sim_time, wrapped
 
 
 def _clear_demo_actuals(train: Train) -> None:
@@ -151,6 +147,7 @@ def advance_demo(db: Session, train: Train, persist_snapshot: bool = True) -> Tr
     if wrapped:
         sim.demo_delay_minutes = 0.0
         sim.demo_last_sim_time = None
+        _clear_demo_actuals(train)
         add_event(db, train.id, "system", "Demo run restarted (simulated journey loop).", is_simulated=True)
 
     halts = [p for p in train.route_points if p.is_halt]
@@ -158,15 +155,14 @@ def advance_demo(db: Session, train: Train, persist_snapshot: bool = True) -> Tr
     running = first_dep is not None and sim_time >= first_dep
 
     last_sim_time = aware_utc(sim.demo_last_sim_time)
-    drift = _scenario_drift(sim.scenario or {})
     if running and last_sim_time is not None:
         dt_sim_minutes = (sim_time - last_sim_time).total_seconds() / 60.0
         reversion = -0.02 * max(0.0, sim.demo_delay_minutes - 10.0)
         jitter = random.gauss(0.0, 0.3)
-        delta = (drift + reversion / 10.0) * dt_sim_minutes / 10.0 + jitter * dt_sim_minutes / 10.0
+        delta = (reversion / 10.0) * dt_sim_minutes / 10.0 + jitter * dt_sim_minutes / 10.0
         sim.demo_delay_minutes = max(0.0, min(120.0, sim.demo_delay_minutes + delta))
 
-    delay = sim.demo_delay_minutes + sim.injected_delay_minutes if running else 0.0
+    delay = sim.demo_delay_minutes if running else 0.0
     delay = max(0.0, min(120.0, delay))
 
     # position = where the schedule says the train should be at (sim_time - delay)
@@ -175,7 +171,7 @@ def advance_demo(db: Session, train: Train, persist_snapshot: bool = True) -> Tr
 
     # --- simulated halt crossings (actuals) ---
     if running and last_sim_time is not None:
-        previous_clock = last_sim_time - timedelta(minutes=sim.demo_delay_minutes + sim.injected_delay_minutes)
+        previous_clock = last_sim_time - timedelta(minutes=sim.demo_delay_minutes)
         for halt in halts:
             arr = halt.scheduled_arrival
             if arr is None or halt.delay_arrival is not None:
@@ -217,11 +213,6 @@ def advance_demo(db: Session, train: Train, persist_snapshot: bool = True) -> Tr
                 location = f"Approaching {nxt.station_name if nxt else position['halt'].station_name}"
             status = "running"
             speed = position.get("speed")
-            scenario_speed = (sim.scenario or {}).get("speed")
-            if speed and scenario_speed in SPEED_MULTIPLIER:
-                speed = speed * SPEED_MULTIPLIER[scenario_speed]
-            if (sim.scenario or {}).get("track") == "restricted" and speed:
-                speed = min(speed, 40.0)
             speed = round(speed, 1) if speed else None
 
         snap = TrainStateSnapshot(
@@ -246,75 +237,26 @@ def advance_demo(db: Session, train: Train, persist_snapshot: bool = True) -> Tr
     return snap
 
 
-# ---------------------------------------------------------------------------
-# Scenario controls (simulation endpoints)
-# ---------------------------------------------------------------------------
-def _log_simulation(db: Session, train: Train, message: str) -> None:
-    add_event(db, train.id, "simulation", f"{message} — SIMULATED", is_simulated=True)
-
-
-def apply_delay(db: Session, train: Train, minutes: float) -> SimulationState:
-    """Delay injection applies uniformly in every mode: it rides ON TOP of the
-    latest snapshot delay at prediction time (injected_delay_minutes)."""
-    sim = get_or_create_state(db, train)
-    sim.injected_delay_minutes = max(0.0, sim.injected_delay_minutes + minutes)
-    sim.updated_at = utcnow()
-    _log_simulation(db, train, f"Delay injection of +{round(minutes)} min applied")
-    db.commit()
-    return sim
-
-
-def apply_weather(db: Session, train: Train, scenario_key: str) -> SimulationState:
-    sim = get_or_create_state(db, train)
-    sim.scenario = {**(sim.scenario or {}), "weather": scenario_key}
-    sim.updated_at = utcnow()
-    label = scenario_key.replace("_", " ").title()
-    _log_simulation(db, train, f"Weather scenario set to {label}")
-    db.commit()
-    return sim
-
-
-def apply_scenario(db: Session, train: Train, updates: dict) -> SimulationState:
-    sim = get_or_create_state(db, train)
-    allowed = {"speed", "dwell", "network", "signal", "track"}
-    sim.scenario = {**(sim.scenario or {}), **{k: v for k, v in updates.items() if k in allowed}}
-    if updates.get("signal") == "minor":
-        sim.injected_delay_minutes += 5.0
-    sim.updated_at = utcnow()
-    applied = ", ".join(f"{k}={v}" for k, v in updates.items() if k in allowed)
-    _log_simulation(db, train, f"Simulation event applied ({applied or 'no-op'})")
-    db.commit()
-    return sim
-
-
-def reset_simulation(db: Session, train: Train) -> SimulationState:
-    sim = get_or_create_state(db, train)
-    sim.scenario = {}
-    sim.injected_delay_minutes = 0.0
-    sim.demo_delay_minutes = 0.0
-    sim.demo_last_sim_time = None
-    sim.demo_tick_count = 0
-    sim.demo_anchor_time = None  # next tick restarts the journey at departure
-    sim.updated_at = utcnow()
-    _clear_demo_actuals(train)
-    _log_simulation(db, train, "Simulation reset to baseline")
-    db.commit()
-    return sim
-
-
 def _train_mode(db: Session, train: Train) -> str:
     """Effective mode for a train.
 
-    DATA_MODE=DEMO  → hard zero-call guarantee, everything simulated.
-    DATA_MODE=LIVE  → every tracked train refreshes from RailRadar.
-    DATA_MODE=AUTO  → per-train switch: only trains with `live_enabled` spend
-    external API calls; all others run the DEMO simulation.
+    DATA_MODE=DEMO or no RailRadar key  → hard zero-call guarantee: every train
+    runs the DEMO replay (fresh clones work with no configuration at all).
+    DATA_MODE=LIVE                      → every tracked train refreshes from RailRadar.
+    DATA_MODE=AUTO (default)            → per-train choice:
+      - trains with `live_enabled=True` refresh from RailRadar (real data);
+      - the designated demo train (settings.demo_train_number, default 12637)
+        runs the free DEMO simulation;
+      - every other train is IDLE: no simulation, it simply shows its last
+        real snapshot until the user switches LIVE on or presses refresh.
     """
     from app.config import settings as cfg
 
-    if cfg.data_mode == "DEMO":
+    if cfg.data_mode == "DEMO" or not cfg.railradar_configured:
         return "DEMO"
     if cfg.data_mode == "LIVE":
-        return "LIVE" if cfg.railradar_configured else "DEMO"
+        return "LIVE"
     # AUTO
-    return "LIVE" if (cfg.railradar_configured and bool(getattr(train, "live_enabled", False))) else "DEMO"
+    if bool(getattr(train, "live_enabled", False)):
+        return "LIVE"
+    return "DEMO" if train.train_number == cfg.demo_train_number else "IDLE"

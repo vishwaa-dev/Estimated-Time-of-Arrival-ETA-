@@ -79,7 +79,7 @@ def _apply_live_payload(db: Session, train: Train, payload: dict, source: str) -
             covered = anchor.distance_km
 
     snap = TrainStateSnapshot(
-        train_id=train.id, timestamp=parsed.last_updated or now,
+        train_id=train.id, timestamp=to_utc(parsed.last_updated) if parsed.last_updated else now,
         current_station=parsed.current_station_code,
         current_station_name=parsed.current_location_note or parsed.current_station_name,
         current_sequence=parsed.current_sequence,
@@ -100,15 +100,13 @@ def refresh_train(db: Session, train_number: str, force: bool = False) -> dict:
     if train is None:
         raise KeyError(train_number)
 
-    sim = simulation_service.get_or_create_state(db, train)
-    scenario = dict(sim.scenario or {})
     mode = effective_mode(db, train)
     messages: list[str] = []
     snapshot = None
+    live_source = None
 
     # A manual (forced) refresh in AUTO mode is an explicit "check live now" —
-    # spend one RailRadar call even if the train was in DEMO replay, so a train
-    # whose run has started flips to LIVE on demand. DATA_MODE=DEMO stays a
+    # spend one RailRadar call even for IDLE trains. DATA_MODE=DEMO stays a
     # hard zero-call guarantee.
     attempt_live = settings.railradar_configured and (
         mode == "LIVE" or (force and settings.data_mode != "DEMO")
@@ -118,6 +116,7 @@ def refresh_train(db: Session, train_number: str, force: bool = False) -> dict:
         try:
             fetch = fetch_train_live(db, train_number, force=force)
             snapshot = _apply_live_payload(db, train, fetch.payload, fetch.source)
+            live_source = fetch.source
             if fetch.source == "CACHED":
                 messages.append("Live source unavailable — displaying last successful update.")
             _last_refresh[train.id] = utcnow()
@@ -129,29 +128,28 @@ def refresh_train(db: Session, train_number: str, force: bool = False) -> dict:
                 snapshot = _apply_live_payload(db, train, cached.payload, "CACHED")
 
     if snapshot is not None:
+        # Real data path (fresh live fetch or last-good cached payload).
         lat, lng = _current_coords(db, train, snapshot)
         weather = get_weather(
             db, train.id, lat, lng,
             location=snapshot.current_station_name,
-            scenario=scenario.get("weather"),
+            weather_mode="live" if live_source == "LIVE" else "stored",
         )
-        result = run_prediction(db, train, weather=weather, scenario=scenario,
-                                injected_delay=sim.injected_delay_minutes, snapshot=snapshot)
+        result = run_prediction(db, train, weather=weather, snapshot=snapshot)
         add_event(db, train.id, "prediction",
                   f"Prediction recalculated (final delay +{result['prediction']['final_predicted_delay_minutes']} min).")
-    else:
-        # DEMO path: advance the simulated journey, then recalculate.
+    elif mode == "DEMO":
+        # Designated demo train (or global DEMO mode): advance the simulated
+        # journey, then recalculate.
         snapshot = simulation_service.advance_demo(db, train)
-        sim = simulation_service.get_or_create_state(db, train)
-        _tick_counter[train.id] = _tick_counter.get(train.id, 0) + 1
         lat, lng = _current_coords(db, train, snapshot or _latest_snapshot(db, train))
         weather = get_weather(
             db, train.id, lat, lng,
             location=(snapshot.current_station_name if snapshot else None),
-            scenario=scenario.get("weather"), allow_live=False,
+            weather_mode="demo",
         )
-        result = run_prediction(db, train, weather=weather, scenario=scenario,
-                                injected_delay=sim.injected_delay_minutes, snapshot=snapshot)
+        result = run_prediction(db, train, weather=weather, snapshot=snapshot)
+        _tick_counter[train.id] = _tick_counter.get(train.id, 0) + 1
         ticks = _tick_counter[train.id]
         if ticks % 6 == 1:
             add_event(db, train.id, "prediction",
@@ -163,6 +161,17 @@ def refresh_train(db: Session, train_number: str, force: bool = False) -> dict:
                       f"({getattr(weather, 'weather_risk_label', 'n/a')} risk)"
                       + (" — SIMULATED" if getattr(weather, "is_simulated", False) else ""),
                       is_simulated=getattr(weather, "is_simulated", False))
+    else:
+        # IDLE: a real-data train with nothing new to fetch — recalculate the
+        # prediction from the last stored snapshot (no external calls).
+        snapshot = _latest_snapshot(db, train)
+        lat, lng = _current_coords(db, train, snapshot)
+        weather = get_weather(
+            db, train.id, lat, lng,
+            location=(snapshot.current_station_name if snapshot else None),
+            weather_mode="stored",
+        )
+        result = run_prediction(db, train, weather=weather, snapshot=snapshot)
 
     result["messages"] = messages
     result["next_refresh_at"] = next_refresh_at(db, train).isoformat()
@@ -230,8 +239,10 @@ def _run_cycle(app) -> None:
                     due = last is None or (utcnow() - last).total_seconds() >= interval
                     if due:
                         refresh_train(db, train.train_number, force=False)
-                else:
+                elif mode == "DEMO":
                     refresh_train(db, train.train_number)
+                # IDLE trains are left alone: real-data only, updated when the
+                # user toggles LIVE or presses refresh.
             except Exception:
                 logger.exception("Refresh failed for train %s", train.train_number)
     finally:

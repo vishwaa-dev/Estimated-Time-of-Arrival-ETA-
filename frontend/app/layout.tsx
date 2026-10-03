@@ -12,19 +12,19 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body>
-        <header className="border-b border-ink-800 bg-ink-950 sticky top-0 z-40">
+        <header className="sticky top-0 z-40 border-b border-gray-200 bg-white">
           <div className="mx-auto flex max-w-7xl items-center justify-between px-4 py-3">
             <Link href="/" className="flex items-center">
               <span>
-                <span className="block text-sm font-bold tracking-wide text-white">
+                <span className="block text-sm font-bold tracking-wide text-gray-900">
                   RailCast AI
                 </span>
-                <span className="block text-[10px] uppercase tracking-[0.18em] text-slate-400">
+                <span className="block text-[10px] uppercase tracking-wider text-gray-500">
                   Dynamic Delay Trajectory &amp; ETA Intelligence
                 </span>
               </span>
             </Link>
-            <nav className="text-xs text-slate-400">
+            <nav className="text-xs text-gray-500">
               <span className="hidden sm:inline">
                 Train ETA Forecasting
               </span>
@@ -32,9 +32,9 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </div>
         </header>
         <main className="mx-auto max-w-7xl px-4 py-6">{children}</main>
-        <footer className="border-t border-ink-700/60 py-4 text-center text-[11px] text-slate-500">
-          RailCast AI prototype · Not a railway control system · Real, simulated and
-          estimated data are labelled throughout
+        <footer className="border-t border-gray-200 py-4 text-center text-[11px] text-gray-500">
+          RailCast AI prototype · Not a railway control system · Data shown is for
+          demonstration purposes only
         </footer>
       </body>
     </html>

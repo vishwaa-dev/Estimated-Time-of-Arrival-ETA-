@@ -9,13 +9,13 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.models import PredictionSnapshot, RoutePoint, Train, TrainStateSnapshot, WeatherSnapshot
-from app.services import refresh_service, simulation_service, track_service
+from app.services import refresh_service, track_service
 from app.services.event_service import recent_events
 from app.services.prediction_service import run_prediction
 from app.services.railradar_service import ExternalAPIError
-from app.services.weather_service import WEATHER_SCENARIOS, _simulate, get_weather
+from app.services.weather_service import _simulate, get_weather
 from app.utils.serialize import to_jsonable
-from app.utils.timeutil import aware_utc, utcnow
+from app.utils.timeutil import aware_utc
 
 router = APIRouter(prefix="/api")
 
@@ -23,26 +23,6 @@ router = APIRouter(prefix="/api")
 # --------------------------------------------------------------------------
 # Schemas (request bodies)
 # --------------------------------------------------------------------------
-class DelaySimBody(BaseModel):
-    minutes: float = Field(ge=-60, le=60, description="Delay to inject, e.g. 5/10/15/20")
-
-
-class WeatherSimBody(BaseModel):
-    scenario: str = Field(description="normal | light_rain | heavy_rain | severe")
-
-
-class ScenarioBody(BaseModel):
-    speed: str | None = None      # normal | reduced | very_low
-    dwell: str | None = None      # normal | extended | early
-    network: str | None = None    # normal | moderate | high
-    signal: str | None = None     # normal | minor
-    track: str | None = None      # available | restricted
-
-
-class RecoverySimBody(BaseModel):
-    minutes: float = Field(default=3.0, ge=0, le=20)
-
-
 class TrackBody(BaseModel):
     train_number: str = Field(description="4-5 digit train number, e.g. 12951")
     live: bool = Field(default=False, description="Enable live tracking immediately")
@@ -83,20 +63,18 @@ def _latest_weather_snapshot(db: Session, train: Train) -> WeatherSnapshot | Non
     )
 
 
-def _scenario_state(db: Session, train: Train) -> dict:
-    sim = simulation_service.get_or_create_state(db, train)
-    return {"scenario": dict(sim.scenario or {}), "injected_delay": sim.injected_delay_minutes}
+def _weather_mode(db: Session, train: Train) -> str:
+    """Which weather source a train may use: live fetch (LIVE trains),
+    simulated baseline (DEMO train / no key), or stored snapshot (IDLE)."""
+    mode = refresh_service.effective_mode(db, train)
+    if mode == "LIVE":
+        return "live"
+    return "demo" if mode == "DEMO" else "stored"
 
 
 def _weather_payload(db: Session, train: Train) -> dict:
     """Serves cached/simulated weather WITHOUT spending an external call from
     a GET; only the refresh pipeline fetches live weather (TTL-guarded)."""
-    state = _scenario_state(db, train)
-    scenario_weather = state["scenario"].get("weather")
-    if scenario_weather:
-        snap = _latest_snapshot(db, train)
-        result = _simulate(scenario_weather, snap.current_station_name if snap else None)
-        return result.to_dict()
     stored = _latest_weather_snapshot(db, train)
     if stored is None:
         if refresh_service.effective_mode(db, train) == "DEMO":
@@ -149,7 +127,6 @@ def health(db: Session = Depends(get_db)):
 # --------------------------------------------------------------------------
 def _train_card(db: Session, train: Train) -> dict:
     snap = _latest_snapshot(db, train)
-    sim = simulation_service.get_or_create_state(db, train)
     mode = refresh_service.effective_mode(db, train)
     return {
         "train_number": train.train_number,
@@ -163,7 +140,7 @@ def _train_card(db: Session, train: Train) -> dict:
         "duration_minutes": train.scheduled_duration_minutes,
         "data_mode": mode,
         "live_enabled": bool(getattr(train, "live_enabled", False)),
-        "simulated": bool(sim.scenario or sim.injected_delay_minutes),
+        "simulated": mode == "DEMO",
         "last_updated": snap.timestamp if snap else train.updated_at,
     }
 
@@ -177,9 +154,6 @@ def list_trains(db: Session = Depends(get_db)):
 @router.get("/trains/search")
 def search_trains(
     q: str | None = Query(default=None, max_length=64),
-    source: str | None = Query(default=None, max_length=64),
-    destination: str | None = Query(default=None, max_length=64),
-    status: str | None = Query(default=None, max_length=32),
     db: Session = Depends(get_db),
 ):
     query = db.query(Train)
@@ -193,14 +167,8 @@ def search_trains(
             | (Train.destination_name.ilike(like))
             | (Train.destination_code.ilike(like))
         )
-    if source:
-        query = query.filter((Train.source_name.ilike(f"%{source}%")) | (Train.source_code.ilike(f"%{source}%")))
-    if destination:
-        query = query.filter((Train.destination_name.ilike(f"%{destination}%")) | (Train.destination_code.ilike(f"%{destination}%")))
     trains = query.order_by(Train.train_number).all()
     cards = [_train_card(db, t) for t in trains]
-    if status:
-        cards = [c for c in cards if c["status"].lower().startswith(status.lower()[:5])]
     return to_jsonable({"trains": cards, "count": len(cards)})
 
 
@@ -308,17 +276,14 @@ def train_prediction(train_number: str, db: Session = Depends(get_db)):
     the backend refresh service alone spends quota."""
     train = _train_or_404(db, train_number)
     snap = _latest_snapshot(db, train)
-    state = _scenario_state(db, train)
-    allow_live = refresh_service.effective_mode(db, train) == "LIVE"
     weather = get_weather(
         db, train.id,
         *_coords_for(db, train, snap),
         location=snap.current_station_name if snap else None,
-        scenario=state["scenario"].get("weather"), allow_live=allow_live,
+        weather_mode=_weather_mode(db, train),
     )
     result = run_prediction(
-        db, train, weather=weather, scenario=state["scenario"],
-        injected_delay=state["injected_delay"], snapshot=snap, persist=False,
+        db, train, weather=weather, snapshot=snap, persist=False,
     )
     result["live_enabled"] = bool(getattr(train, "live_enabled", False))
     result["next_refresh_at"] = refresh_service.next_refresh_at(db, train)
@@ -327,24 +292,6 @@ def train_prediction(train_number: str, db: Session = Depends(get_db)):
 
 def _coords_for(db: Session, train: Train, snap):
     return refresh_service._current_coords(db, train, snap)
-
-
-@router.get("/trains/{train_number}/trajectory")
-def train_trajectory(train_number: str, db: Session = Depends(get_db)):
-    train = _train_or_404(db, train_number)
-    snap = _latest_snapshot(db, train)
-    state = _scenario_state(db, train)
-    allow_live = refresh_service.effective_mode(db, train) == "LIVE"
-    weather = get_weather(
-        db, train.id, *_coords_for(db, train, snap),
-        location=snap.current_station_name if snap else None,
-        scenario=state["scenario"].get("weather"), allow_live=allow_live,
-    )
-    result = run_prediction(
-        db, train, weather=weather, scenario=state["scenario"],
-        injected_delay=state["injected_delay"], snapshot=snap, persist=False,
-    )
-    return to_jsonable({"train_number": train.train_number, "trajectory": result["trajectory"]})
 
 
 @router.get("/trains/{train_number}/history")
@@ -396,7 +343,7 @@ def train_events(train_number: str, limit: int = Query(default=25, ge=1, le=100)
 
 
 # --------------------------------------------------------------------------
-# Refresh + simulation controls
+# Refresh
 # --------------------------------------------------------------------------
 @router.post("/trains/{train_number}/refresh")
 def refresh(train_number: str, db: Session = Depends(get_db)):
@@ -408,62 +355,14 @@ def refresh(train_number: str, db: Session = Depends(get_db)):
     return to_jsonable(result)
 
 
-@router.post("/trains/{train_number}/simulate-delay")
-def simulate_delay(train_number: str, body: DelaySimBody, db: Session = Depends(get_db)):
-    train = _train_or_404(db, train_number)
-    simulation_service.apply_delay(db, train, body.minutes)
-    return _post_simulation_result(db, train, f"Simulation event applied: +{round(body.minutes)} min delay")
-
-
-@router.post("/trains/{train_number}/simulate-weather")
-def simulate_weather(train_number: str, body: WeatherSimBody, db: Session = Depends(get_db)):
-    train = _train_or_404(db, train_number)
-    if body.scenario not in WEATHER_SCENARIOS:
-        raise HTTPException(status_code=422, detail=f"scenario must be one of {list(WEATHER_SCENARIOS)}")
-    simulation_service.apply_weather(db, train, body.scenario)
-    return _post_simulation_result(db, train, f"Simulation event applied: {body.scenario.replace('_', ' ')}")
-
-
-@router.post("/trains/{train_number}/simulate-recovery")
-def simulate_recovery(train_number: str, body: RecoverySimBody, db: Session = Depends(get_db)):
-    train = _train_or_404(db, train_number)
-    simulation_service.apply_scenario(db, train, {"dwell": "early"})
-    return _post_simulation_result(db, train, "Simulation event applied: early departure / dwell recovery")
-
-
-@router.post("/trains/{train_number}/simulation/reset")
-def simulation_reset(train_number: str, db: Session = Depends(get_db)):
-    train = _train_or_404(db, train_number)
-    simulation_service.reset_simulation(db, train)
-    return _post_simulation_result(db, train, "Simulation reset")
-
-
-@router.post("/trains/{train_number}/simulation/scenario")
-def simulation_scenario(train_number: str, body: ScenarioBody, db: Session = Depends(get_db)):
-    train = _train_or_404(db, train_number)
-    updates = {k: v for k, v in body.model_dump().items() if v}
-    simulation_service.apply_scenario(db, train, updates)
-    return _post_simulation_result(db, train, f"Simulation event applied: {updates}")
-
-
 def _recalc_current(db: Session, train: Train) -> dict:
     """Recalculate the prediction from the latest snapshot (no external calls)."""
     snap = _latest_snapshot(db, train)
-    sim = simulation_service.get_or_create_state(db, train)
     weather = get_weather(
         db, train.id, *_coords_for(db, train, snap),
         location=snap.current_station_name if snap else None,
-        scenario=(sim.scenario or {}).get("weather"), allow_live=False,
+        weather_mode=_weather_mode(db, train),
     )
     return run_prediction(
-        db, train, weather=weather, scenario=dict(sim.scenario or {}),
-        injected_delay=sim.injected_delay_minutes, snapshot=snap, persist=True,
+        db, train, weather=weather, snapshot=snap, persist=True,
     )
-
-
-def _post_simulation_result(db: Session, train: Train, message: str) -> dict:
-    """Recalculate immediately after a simulation change."""
-    result = _recalc_current(db, train)
-    result["simulation_message"] = message
-    result["simulated"] = True
-    return to_jsonable(result)

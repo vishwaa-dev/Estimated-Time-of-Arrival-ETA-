@@ -87,7 +87,3 @@ def scheduler_interval_for(db: Session, train: Train) -> int:
     if latest is not None and latest.status in ("not-started", "reached", "unknown"):
         interval *= 3
     return interval
-
-
-def effective_mode(db: Session, train: Train) -> str:
-    return simulation_service._train_mode(db, train)

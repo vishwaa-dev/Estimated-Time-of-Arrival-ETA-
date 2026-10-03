@@ -80,16 +80,6 @@ export interface RecoverySection {
   reason: string;
 }
 
-export interface NetworkContext {
-  available: boolean;
-  simulated: boolean;
-  note?: string;
-  nearby_train_count?: number;
-  section_occupancy?: number;
-  conflicting_train_count?: number;
-  estimated_congestion_score?: number;
-}
-
 export interface PredictionPayload {
   train_number: string;
   train_name: string;
@@ -105,7 +95,6 @@ export interface PredictionPayload {
     capped_by: string | null;
   };
   trajectory: TrajectoryPoint[];
-  network_context: NetworkContext;
   data_mode: string;
   simulated: boolean;
   live_enabled?: boolean;
@@ -113,7 +102,6 @@ export interface PredictionPayload {
   updated_at: string;
   next_refresh_at?: string | null;
   messages?: string[];
-  simulation_message?: string;
   message?: string;
 }
 
@@ -138,22 +126,4 @@ export interface EventItem {
   type: string;
   message: string;
   simulated: boolean;
-}
-
-export interface RoutePointItem {
-  sequence: number;
-  station_code: string;
-  station_name: string;
-  is_halt: boolean;
-  scheduled_arrival: string | null;
-  scheduled_departure: string | null;
-  actual_arrival: string | null;
-  actual_departure: string | null;
-  delay_arrival: number | null;
-  delay_departure: number | null;
-  distance_km: number | null;
-  platform: string | null;
-  speed_to_next_kmph: number | null;
-  latitude: number | null;
-  longitude: number | null;
 }

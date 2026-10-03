@@ -24,9 +24,8 @@ class Train(Base):
     scheduled_duration_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     total_halts: Mapped[int | None] = mapped_column(Integer, nullable=True)
     status: Mapped[str | None] = mapped_column(String(32))  # running / not-started / reached / unknown
-    data_mode: Mapped[str] = mapped_column(String(16), default="DEMO")  # LIVE / DEMO
     # Per-train live-tracking switch (user controlled). When False the train
-    # runs on the DEMO simulation and consumes zero external API calls.
+    # shows its last real snapshot and consumes zero external API calls.
     live_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -179,18 +178,16 @@ class ApiCache(Base):
 
 
 class SimulationState(Base):
-    """Scenario overrides for DEMO mode (and live-mode overrides for judges)."""
+    """Virtual-clock bookkeeping for the designated DEMO train."""
+
     __tablename__ = "simulation_states"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     train_id: Mapped[int] = mapped_column(ForeignKey("trains.id"), unique=True)
-    scenario: Mapped[dict] = mapped_column(JSON, default=dict)
-    injected_delay_minutes: Mapped[float] = mapped_column(Float, default=0.0)
     demo_delay_minutes: Mapped[float] = mapped_column(Float, default=0.0)
     demo_last_sim_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     demo_tick_count: Mapped[int] = mapped_column(Integer, default=0)
     demo_anchor_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    active: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
     train: Mapped[Train] = relationship(back_populates="simulation_state")

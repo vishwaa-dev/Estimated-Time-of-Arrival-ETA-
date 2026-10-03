@@ -13,7 +13,6 @@ Rule-based components of `predicted_additional_delay` (each documented below):
   3. weather       — risk-score-scaled heuristic (risk INPUT, never causal claim)
   4. delay trend   — delay growth since the previous snapshot
   5. time of day   — peak congestion windows (early morning / evening)
-  6. congestion    — simulated network congestion (DEMO only; optional)
 
 Prediction hierarchy: trained ML model -> deterministic rule-based estimator.
 `prediction_method` always tells the truth about which was used.
@@ -23,7 +22,6 @@ from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.config import settings
 from app.models import PredictionFactor, PredictionSnapshot, RoutePoint, Train, TrainStateSnapshot, WeatherSnapshot
 from app.services.event_service import add_event
 from app.services.ml_bridge import predict_additional_delay_ml
@@ -32,12 +30,9 @@ from app.services.recovery_service import (
     calculate_recovery_potential,
     calculate_section_recovery,
 )
-from app.utils.timeutil import IST, to_ist, utcnow
+from app.utils.timeutil import to_ist, utcnow
 
 PEAK_HOURS = set(range(5, 10)) | set(range(17, 22))  # 05-09 & 17-21 IST
-SPEED_SCENARIOS = {"reduced": 0.6, "very_low": 0.35}
-NETWORK_SCENARIOS = {"moderate": 0.5, "high": 0.9}
-TRACK_SPEED_CAP = 40.0
 
 
 @dataclass
@@ -58,8 +53,6 @@ class PredictionContext:
     previous_snapshot: TrainStateSnapshot | None
     route: list[RoutePoint]
     weather: object  # weather_service.WeatherResult
-    scenario: dict = field(default_factory=dict)
-    injected_delay: float = 0.0
     now: datetime = field(default_factory=utcnow)
 
     # derived (filled by derive_context)
@@ -78,7 +71,7 @@ class PredictionContext:
     @property
     def effective_current_delay(self) -> float:
         base = self.snapshot.current_delay_minutes if self.snapshot and self.snapshot.current_delay_minutes is not None else 0.0
-        return max(0.0, base + self.injected_delay)
+        return max(0.0, base)
 
     @property
     def effective_speed(self) -> float | None:
@@ -90,17 +83,7 @@ class PredictionContext:
                 if p.speed_to_next_kmph:
                     speed = p.speed_to_next_kmph
                     break
-        scenario_speed = self.scenario.get("speed")
-        if speed is not None and scenario_speed in SPEED_SCENARIOS:
-            speed = speed * SPEED_SCENARIOS[scenario_speed]
-        if self.scenario.get("track") == "restricted" and speed is not None:
-            speed = min(speed, TRACK_SPEED_CAP)
         return speed
-
-    @property
-    def congestion(self) -> float | None:
-        network = self.scenario.get("network")
-        return NETWORK_SCENARIOS.get(network) if network else None
 
 
 # --------------------------------------------------------------------------
@@ -168,12 +151,6 @@ def derive_context(ctx: PredictionContext) -> PredictionContext:
 # --------------------------------------------------------------------------
 # Documented calculation primitives
 # --------------------------------------------------------------------------
-def calculate_current_delay(snapshot: TrainStateSnapshot | None, injected: float = 0.0) -> float:
-    """Current delay = reported delay + any simulated delay injection."""
-    base = snapshot.current_delay_minutes if snapshot and snapshot.current_delay_minutes is not None else 0.0
-    return max(0.0, base + injected)
-
-
 def calculate_running_delay(passed_halts: list[RoutePoint]) -> float:
     """Delay of the train's RUNNING (vs schedule) at the last passed halt."""
     for point in reversed(passed_halts):
@@ -204,11 +181,10 @@ def predict_additional_delay(ctx: PredictionContext) -> tuple[float, list[dict]]
 
     Components (each capped, sum clamped to [0, 60]):
       slowdown  = dist_remaining * (1/current_speed - 1/expected_section_speed) * 60 * 0.6
-      stops     = upcoming_halts * 1.5 * (1 + 0.15*max(0, dwell_dev) + 0.8*congestion)
+      stops     = upcoming_halts * 1.5 * (1 + 0.15*max(0, dwell_dev))
       weather   = (risk/100) * min(12, 2 + dist_remaining/60)
       trend     = clamp(0.5*(current - previous), -2, +4)
       peak      = +1.5 when the arrival window sits in peak hours
-      congestion= 6 * congestion_score (simulated only)
     """
     dist = ctx.distance_remaining_km
     speed = ctx.effective_speed
@@ -230,16 +206,13 @@ def predict_additional_delay(ctx: PredictionContext) -> tuple[float, list[dict]]
                 name="Speed", value=f"{round(speed)} km/h (expected ~{round(expected_section_speed)} km/h)",
                 impact=round(slowdown, 1), direction="delay",
                 explanation="Current speed is below the scheduled running profile for the remaining section.",
-                simulated=bool(ctx.scenario.get("speed") or ctx.scenario.get("track")),
+                simulated=False,
             ))
 
     # 2. Upcoming stops → dwell overrun expectation
     stops = 0.0
     n_stops = len(ctx.upcoming_halts)
     dwell_factor = 1.0 + max(0.0, ctx.dwell_deviation_minutes) * 0.15
-    congestion = ctx.congestion
-    if congestion:
-        dwell_factor += 0.8 * congestion
     dwell_factor = min(dwell_factor, 2.0)
     if n_stops:
         stops = min(15.0, n_stops * 1.5 * dwell_factor)
@@ -248,7 +221,7 @@ def predict_additional_delay(ctx: PredictionContext) -> tuple[float, list[dict]]
                 name="Upcoming stops", value=f"{n_stops} halt(s)",
                 impact=round(stops, 1), direction="delay",
                 explanation=f"Expected dwell overrun across {n_stops} upcoming halt(s).",
-                simulated=ctx.scenario.get("dwell") == "extended",
+                simulated=False,
             ))
 
     # 3. Weather risk (risk input — heuristic, never a causal claim)
@@ -291,18 +264,7 @@ def predict_additional_delay(ctx: PredictionContext) -> tuple[float, list[dict]]
             simulated=False,
         ))
 
-    # 6. Simulated network congestion
-    congestion_component = 0.0
-    if congestion:
-        congestion_component = 6.0 * congestion
-        components.append(dict(
-            name="Network congestion", value=f"{int(congestion * 100)}% (simulated)",
-            impact=round(congestion_component, 1), direction="delay",
-            explanation="Simulated congestion on shared sections (no real multi-train feed).",
-            simulated=True,
-        ))
-
-    total = slowdown + stops + weather_component + max(0.0, trend) + peak + congestion_component
+    total = slowdown + stops + weather_component + max(0.0, trend) + peak
     if trend < 0:
         total += trend  # negative trend relieves
     total = max(0.0, min(60.0, total))
@@ -359,8 +321,6 @@ def calculate_confidence(
         confidence -= 3.0
     if snapshot_age_minutes > 10:
         confidence -= 7.0  # stale state
-    if ctx.scenario:
-        confidence -= 4.0  # simulated conditions
     if ctx.distance_remaining_km > 300:
         confidence -= 5.0
     elif ctx.distance_remaining_km > 150:
@@ -419,8 +379,6 @@ def run_prediction(
     db: Session,
     train: Train,
     weather: object | None = None,
-    scenario: dict | None = None,
-    injected_delay: float = 0.0,
     snapshot: TrainStateSnapshot | None = None,
     previous_snapshot: TrainStateSnapshot | None = None,
     persist: bool = True,
@@ -428,7 +386,6 @@ def run_prediction(
     """Full pipeline: features -> prediction -> recovery -> ETA -> confidence
     -> explanation -> trajectory -> persistence."""
     from app.services.trajectory_service import build_trajectory  # local import avoids cycle
-    from app.utils.timeutil import parse_iso as _pi  # noqa
 
     if snapshot is None:
         snapshot = (
@@ -464,7 +421,6 @@ def run_prediction(
     ctx = PredictionContext(
         train=train, snapshot=snapshot, previous_snapshot=previous_snapshot,
         route=list(train.route_points), weather=weather,
-        scenario=dict(scenario or {}), injected_delay=injected_delay,
     )
     derive_context(ctx)
 
@@ -479,8 +435,7 @@ def run_prediction(
 
     # ---- Recovery ----
     section_dicts = _sections_as_dicts(ctx)
-    recovery_boost = 3.0 if ctx.scenario.get("dwell") == "early" else 0.0
-    section_recoveries = calculate_section_recovery(section_dicts, ctx.scheduled_avg_speed, recovery_boost)
+    section_recoveries = calculate_section_recovery(section_dicts, ctx.scheduled_avg_speed)
     recovery_estimate = calculate_recovery_potential(section_recoveries, ctx.effective_current_delay)
     recovery = round(recovery_estimate.applied_recovery_minutes, 1)
 
@@ -513,6 +468,10 @@ def run_prediction(
 
     trajectory = build_trajectory(ctx, current_delay, additional, recovery, recovery_estimate, confidence, final_delay)
 
+    data_mode = (
+        "LIVE" if (snapshot and snapshot.data_source == "LIVE")
+        else ("CACHED" if snapshot and snapshot.data_source == "CACHED" else "DEMO")
+    )
     result = {
         "train_number": train.train_number,
         "train_name": train.train_name,
@@ -547,9 +506,8 @@ def run_prediction(
             "capped_by": recovery_estimate.capped_by,
         },
         "trajectory": trajectory,
-        "network_context": network_context(ctx),
-        "data_mode": "LIVE" if (snapshot and snapshot.data_source == "LIVE") else ("CACHED" if snapshot and snapshot.data_source == "CACHED" else "DEMO"),
-        "simulated": bool(ctx.scenario) or injected_delay > 0,
+        "data_mode": data_mode,
+        "simulated": data_mode == "DEMO",
         "last_state_update": snapshot.timestamp if snapshot else None,
         "updated_at": ctx.now.isoformat(),
     }
@@ -597,7 +555,7 @@ def _build_factors(
             name="Current Delay", value=f"+{round(current_delay, 1)} min",
             impact_minutes=round(current_delay, 1), direction="delay",
             explanation="Delay already accumulated by the train.",
-            simulated=ctx.injected_delay > 0,
+            simulated=False,
         )
     ]
     for c in components:
@@ -611,26 +569,9 @@ def _build_factors(
             name="Recovery", value=f"{round(recovery, 1)} min",
             impact_minutes=-round(recovery, 1), direction="recovery",
             explanation="Estimated recoverable minutes from upcoming running-time slack and dwell compression.",
-            simulated=ctx.scenario.get("dwell") == "early",
+            simulated=False,
         ))
     return factors
-
-
-def network_context(ctx: PredictionContext) -> dict:
-    """Optional network context. RailRadar (initial integration) exposes ONE
-    train, so real congestion data is unavailable — the object exists so
-    multi-train data can be plugged in later. Simulated only in DEMO mode."""
-    congestion = ctx.congestion
-    if congestion is None:
-        return {"available": False, "simulated": False, "note": "Multi-train network data not available in this prototype."}
-    return {
-        "available": True, "simulated": True,
-        "nearby_train_count": int(2 + congestion * 5),
-        "section_occupancy": round(min(0.95, 0.3 + congestion * 0.6), 2),
-        "conflicting_train_count": int(congestion * 3),
-        "estimated_congestion_score": congestion,
-        "note": "Simulated network conditions",
-    }
 
 
 def snapshot_age_minutes(snapshot: TrainStateSnapshot | None, now: datetime) -> float:

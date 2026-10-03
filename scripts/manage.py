@@ -1,11 +1,11 @@
 """Utility scripts.
 
 Train the optional ML model:
-    python scripts/train_model.py
+    python scripts/manage.py train-model
 
-Seed the database from the provided train JSON snapshots (happens
+Seed the database from the train JSON snapshots in /data (happens
 automatically on backend startup as well):
-    python scripts/seed_database.py
+    python scripts/manage.py seed
 """
 import json
 import sys

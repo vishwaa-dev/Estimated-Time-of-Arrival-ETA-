@@ -1,7 +1,8 @@
 """SQLAlchemy engine/session setup.
 
-Works with PostgreSQL (production) and SQLite (zero-install local dev) using
-the same models — no DB-specific column types are used.
+Uses SQLite by default (a single file database — zero install). The same
+models work with any SQLAlchemy URL, so a server database like PostgreSQL can
+be swapped in via DATABASE_URL without code changes.
 """
 from collections.abc import Generator
 

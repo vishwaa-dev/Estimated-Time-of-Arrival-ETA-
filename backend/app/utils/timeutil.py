@@ -53,23 +53,3 @@ def parse_iso(value) -> datetime | None:
         return dt if dt.tzinfo else dt.replace(tzinfo=IST)
     except ValueError:
         return None
-
-
-def parse_hhmm(value) -> datetime | None:
-    """Parse 'HH:MM' (railway timetable style) into today's IST datetime."""
-    if not value:
-        return None
-    try:
-        parts = str(value).strip().split(":")
-        hour, minute = int(parts[0]), int(parts[1])
-        now = to_ist(utcnow())
-        return now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-    except (ValueError, IndexError):
-        return None
-
-
-def fmt_ist(dt: datetime | None) -> str | None:
-    """Format as 'HH:MM' IST for UI display."""
-    if dt is None:
-        return None
-    return to_ist(dt).strftime("%H:%M")

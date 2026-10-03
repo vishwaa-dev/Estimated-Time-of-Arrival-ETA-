@@ -7,7 +7,6 @@ score with a documented heuristic and explains it qualitatively.
 Caching: weather is cached per rounded coordinate with its own TTL
 (settings.weather_cache_ttl_seconds) and persisted in api_cache.
 """
-import math
 import threading
 import time
 from dataclasses import dataclass, asdict
@@ -16,9 +15,9 @@ import httpx
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import ApiCache, WeatherSnapshot
+from app.models import WeatherSnapshot
 from app.services.railradar_service import ExternalAPIError
-from app.utils.timeutil import parse_iso, utcnow
+from app.utils.timeutil import utcnow
 
 _memory_cache: dict[str, tuple[float, dict]] = {}
 _lock = threading.Lock()
@@ -166,24 +165,19 @@ def get_weather(
     lat: float | None,
     lng: float | None,
     location: str | None = None,
-    scenario: str | None = None,
+    weather_mode: str = "stored",  # live | demo | stored
     persist: bool = True,
-    allow_live: bool = True,
 ) -> WeatherResult:
     """Weather for the train's current location.
 
-    Priority: explicit simulation scenario > OpenWeather live (TTL-cached) >
-    last stored snapshot (CACHED) > unavailable-but-neutral placeholder.
-    `allow_live=False` (DEMO mode / GET endpoints for demo trains) never
-    spends an OpenWeather call and serves the simulated baseline instead.
+    Priority: explicit demo baseline (DEMO trains) > OpenWeather live
+    (TTL-cached, LIVE trains) > last stored snapshot (IDLE / fallback) >
+    unavailable-but-neutral placeholder.
     """
-    if scenario:
-        return _simulate(scenario, location)
-
-    if not allow_live:
+    if weather_mode == "demo":
         return _simulate("normal", location)
 
-    if lat is None or lng is None or not settings.weather_configured:
+    if weather_mode != "live" or lat is None or lng is None or not settings.weather_configured:
         return _last_snapshot_or_unavailable(db, train_id, location)
 
     coord_key = _round_coord(lat, lng)
@@ -231,12 +225,6 @@ def get_weather(
     result_payload.update({"weather_risk_score": score, "weather_risk_label": label, "risk_reason": reason})
 
     _cache_put(cache_key, result_payload)
-    row = db.query(ApiCache).filter(ApiCache.cache_key == cache_key).first()
-    if row is None:
-        row = ApiCache(cache_key=cache_key)
-        db.add(row)
-    row.payload = result_payload
-    row.fetched_at = utcnow()
 
     if persist:
         db.add(
