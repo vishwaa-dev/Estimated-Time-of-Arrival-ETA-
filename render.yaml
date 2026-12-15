@@ -22,7 +22,7 @@ services:
     region: singapore
     rootDir: frontend
     buildCommand: npm ci && npm run build
-    startCommand: npm start
+    startCommand: npm run start:render
     envVars:
       - key: NEXT_PUBLIC_API_BASE_URL
         value: https://estimated-time-of-arrival-eta.onrender.com
